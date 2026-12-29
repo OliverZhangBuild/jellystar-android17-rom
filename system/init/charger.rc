@@ -1,0 +1,17 @@
+# Unihertz Jelly Star (MT6789) Offline Charging Service (V11)
+# Uses permissive init_gsi domain so /system/bin/charger can access MTK DRM
+# (/dev/dri/card0, labeled dri_device) and LCD backlight cleanly, then blank &
+# suspend after animation cycles so 0%-drained batteries charge efficiently.
+
+on charger
+    chmod 0660 /dev/dri/card0
+    chown system system /dev/dri/card0
+    chmod 0666 /sys/class/leds/lcd-backlight/brightness
+
+service charger /system/bin/charger
+    class charger
+    user root
+    group root system shell input graphics wakelock
+    capabilities SYS_BOOT SYS_TTY_CONFIG BLOCK_SUSPEND
+    seclabel u:r:init_gsi:s0
+    file /dev/kmsg w

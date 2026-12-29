@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">灯效与侧键</string>
+    <string name="tile_torch">手电筒</string>
+    <string name="tile_ledbelt">背部灯带</string>
+    <string name="shortcut_ledbelt">开关背部灯带</string>
+    <string name="shortcut_ledbelt_short">灯带开关</string>
+    <string name="shortcut_torch">开关手电筒</string>
+    <string name="shortcut_torch_short">手电开关</string>
+</resources>

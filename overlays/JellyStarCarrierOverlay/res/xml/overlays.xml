@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<overlay>
+    <item target="color/navigation_bar_home_handle_dark_color" value="@color/navigation_bar_home_handle_dark_color" />
+    <item target="color/navigation_bar_home_handle_light_color" value="@color/navigation_bar_home_handle_light_color" />
+    <item target="dimen/keyguard_carrier_text_margin" value="@dimen/keyguard_carrier_text_margin" />
+    <item target="dimen/navigation_handle_radius" value="@dimen/navigation_handle_radius" />
+    <item target="dimen/navigation_home_handle_additional_height_for_animation" value="@dimen/navigation_home_handle_additional_height_for_animation" />
+    <item target="dimen/navigation_home_handle_additional_width_for_animation" value="@dimen/navigation_home_handle_additional_width_for_animation" />
+    <item target="dimen/navigation_home_handle_width" value="@dimen/navigation_home_handle_width" />
+    <item target="dimen/qs_carrier_margin_width" value="@dimen/qs_carrier_margin_width" />
+    <item target="integer/shade_carrier_max_em" value="@integer/shade_carrier_max_em" />
+    <item target="layout/keyguard_status_bar" value="@layout/keyguard_status_bar" />
+    <item target="layout/operator_name" value="@layout/operator_name" />
+    <item target="layout/shade_carrier" value="@layout/shade_carrier" />
+    <item target="layout/shade_carrier_new" value="@layout/shade_carrier_new" />
+    <item target="string/config_navBarLayout" value="@string/config_navBarLayout" />
+    <item target="string/config_navBarLayoutHandle" value="@string/config_navBarLayoutHandle" />
+    <item target="string/config_navBarLayoutQuickstep" value="@string/config_navBarLayoutQuickstep" />
+</overlay>

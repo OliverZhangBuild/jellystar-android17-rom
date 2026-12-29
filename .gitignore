@@ -1,0 +1,20 @@
+# Build outputs & large images (distributed via GitHub Releases)
+*.img
+*.simg
+*.img.xz
+*.img.zst
+*.bin
+*.apk
+*.jar
+*.dex
+*.class
+*.idsig
+*.jks
+*.keystore
+*.zip
+/build/
+/pulled/
+/tmp/
+__pycache__/
+*.pyc
+.DS_Store

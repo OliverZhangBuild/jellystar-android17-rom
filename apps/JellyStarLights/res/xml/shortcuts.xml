@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="toggle_ledbelt"
+        android:enabled="true"
+        android:icon="@drawable/ic_ledbelt_badge"
+        android:shortcutShortLabel="@string/shortcut_ledbelt_short"
+        android:shortcutLongLabel="@string/shortcut_ledbelt">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jellystar.lights"
+            android:targetClass="com.jellystar.lights.ToggleLedBeltActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="toggle_torch"
+        android:enabled="true"
+        android:icon="@drawable/ic_torch_badge"
+        android:shortcutShortLabel="@string/shortcut_torch_short"
+        android:shortcutLongLabel="@string/shortcut_torch">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jellystar.lights"
+            android:targetClass="com.jellystar.lights.ToggleTorchActivity" />
+    </shortcut>
+</shortcuts>

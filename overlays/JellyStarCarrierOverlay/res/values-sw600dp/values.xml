@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="keyguard_carrier_text_margin">0dp</dimen>
+    <string name="config_navBarLayout" translatable="false">space;space;space</string>
+</resources>

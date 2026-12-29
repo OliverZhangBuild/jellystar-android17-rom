@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.android.systemui.statusbar.AlphaOptimizedFrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@*com.android.systemui:id/operator_name_frame"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    android:padding="0dp"
+    android:paddingStart="0dp"
+    android:paddingEnd="0dp"
+    android:visibility="gone"
+    android:alpha="0">
+    <com.android.systemui.statusbar.OperatorNameView
+        android:id="@*com.android.systemui:id/operator_name"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:maxWidth="0dp"
+        android:maxEms="0"
+        android:maxLength="0"
+        android:textSize="0dp"
+        android:textColor="#00000000"
+        android:paddingStart="0dp"
+        android:paddingEnd="0dp"
+        android:singleLine="true"
+        android:visibility="gone"
+        android:alpha="0" />
+</com.android.systemui.statusbar.AlphaOptimizedFrameLayout>

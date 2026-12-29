@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+import hashlib
+import os
+import struct
+import subprocess
+import tempfile
+import zipfile
+import zlib
+
+SRC_APK = os.environ.get("WORK_DIR", ".") + "/pulled/Launcher3QuickStep.apk"
+OUT_APK = os.environ.get("WORK_DIR", ".") + "/build/patched_files/Launcher3QuickStep.apk"
+JAVA = "/usr/lib/jvm/java-27-openjdk/bin/java"
+APKSIGNER = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/lib/apksigner.jar"
+ZIPALIGN = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/zipalign"
+AAPT2 = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/aapt2"
+DEXDUMP = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/dexdump"
+KEYSTORE = os.environ.get("WORK_DIR", ".") + "/lights_app/release.jks"
+
+
+def read_uleb128(buf, pos):
+    result = 0
+    shift = 0
+    while True:
+        b = buf[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return result, pos
+        shift += 7
+
+
+class DexParser:
+    def __init__(self, data: bytes):
+        self.dex = bytearray(data)
+        self.orig_len = len(data)
+        self.str_cnt, self.str_off = struct.unpack_from("<II", data, 56)
+        self.typ_cnt, self.typ_off = struct.unpack_from("<II", data, 64)
+        self.pro_cnt, self.pro_off = struct.unpack_from("<II", data, 72)
+        self.fld_cnt, self.fld_off = struct.unpack_from("<II", data, 80)
+        self.mtd_cnt, self.mtd_off = struct.unpack_from("<II", data, 88)
+        self.cls_cnt, self.cls_off = struct.unpack_from("<II", data, 96)
+
+        self.strings = []
+        for i in range(self.str_cnt):
+            off = struct.unpack_from("<I", data, self.str_off + i * 4)[0]
+            _, pos = read_uleb128(data, off)
+            end = data.index(0, pos)
+            self.strings.append(data[pos:end].decode("utf-8", "replace"))
+
+        self.types = [self.strings[struct.unpack_from("<I", data, self.typ_off + i * 4)[0]] for i in range(self.typ_cnt)]
+        self.type_to_idx = {t: i for i, t in enumerate(self.types)}
+
+        self.fields = {}
+        for i in range(self.fld_cnt):
+            c_idx, t_idx, n_idx = struct.unpack_from("<HHI", data, self.fld_off + i * 8)
+            self.fields[f"{self.types[c_idx]}->{self.strings[n_idx]}:{self.types[t_idx]}"] = i
+
+        self.methods = {}
+        self.method_list = []
+        for i in range(self.mtd_cnt):
+            c_idx, p_idx, n_idx = struct.unpack_from("<HHI", data, self.mtd_off + i * 8)
+            _, r_idx, param_off = struct.unpack_from("<III", data, self.pro_off + p_idx * 12)
+            params = []
+            if param_off:
+                sz = struct.unpack_from("<I", data, param_off)[0]
+                for j in range(sz):
+                    params.append(self.types[struct.unpack_from("<H", data, param_off + 4 + j * 2)[0]])
+            sig = f"{self.types[c_idx]}->{self.strings[n_idx]}({''.join(params)}){self.types[r_idx]}"
+            self.methods[sig] = i
+            self.method_list.append(sig)
+
+        self.code_offs = {}
+        for i in range(self.cls_cnt):
+            _, _, _, _, _, _, cdata_off, _ = struct.unpack_from("<IIIIIIII", data, self.cls_off + i * 32)
+            if cdata_off == 0:
+                continue
+            pos = cdata_off
+            sf_sz, pos = read_uleb128(data, pos)
+            if_sz, pos = read_uleb128(data, pos)
+            dm_sz, pos = read_uleb128(data, pos)
+            vm_sz, pos = read_uleb128(data, pos)
+            for _ in range(sf_sz + if_sz):
+                _, pos = read_uleb128(data, pos)
+                _, pos = read_uleb128(data, pos)
+            for mcount in (dm_sz, vm_sz):
+                midx = 0
+                for _ in range(mcount):
+                    diff, pos = read_uleb128(data, pos)
+                    midx += diff
+                    _, pos = read_uleb128(data, pos)
+                    coff, pos = read_uleb128(data, pos)
+                    if coff:
+                        self.code_offs[self.method_list[midx]] = coff
+
+    def finalize(self) -> bytes:
+        assert len(self.dex) == self.orig_len
+        self.dex[12:32] = hashlib.sha1(self.dex[32:]).digest()
+        struct.pack_into("<I", self.dex, 8, zlib.adler32(self.dex[12:]) & 0xFFFFFFFF)
+        return bytes(self.dex)
+
+
+with zipfile.ZipFile(SRC_APK, "r") as zin:
+    orig_entries = [(info, zin.read(info.filename)) for info in zin.infolist()]
+
+entry_map = {info.filename: data for info, data in orig_entries}
+
+# --- 1. Patch res/layout/overview_actions_container.xml ---
+# Replace @string/action_screenshot (0x7f110041) -> @string/recents_clear_all (0x7f110261)
+# Replace @drawable/ic_screenshot (0x7f0802de) -> @null (0x00000000)
+axml = bytearray(entry_map["res/layout/overview_actions_container.xml"])
+old_str_id = struct.pack("<I", 0x7F110041)
+new_str_id = struct.pack("<I", 0x7F110261)
+old_icon_id = struct.pack("<I", 0x7F0802DE)
+null_res_id = struct.pack("<I", 0x00000000)
+assert axml.count(old_str_id) == 1, "Expected exact 1 occurrence of 0x7f110041"
+assert axml.count(old_icon_id) == 1, "Expected exact 1 occurrence of 0x7f0802de"
+axml = axml.replace(old_str_id, new_str_id).replace(old_icon_id, null_res_id)
+patched_axml = bytes(axml)
+print("Patched res/layout/overview_actions_container.xml (action_screenshot -> recents_clear_all, icon -> @null)")
+
+# --- 2. Patch classes2.dex in-place ---
+dp = DexParser(entry_map["classes2.dex"])
+
+m_set_bg = dp.methods["Landroid/view/View;->setBackgroundColor(I)V"]
+m_get_id = dp.methods["Landroid/view/View;->getId()I"]
+m_get_root = dp.methods["Landroid/widget/FrameLayout;->getRootView()Landroid/view/View;"]
+m_find_view = dp.methods["Landroid/view/View;->findViewById(I)Landroid/view/View;"]
+m_btn_clickable = dp.methods["Landroid/widget/Button;->setClickable(Z)V"]
+m_dismiss_lambda = dp.methods[
+    "Lcom/android/quickstep/views/RecentsView;->$r8$lambda$8xyHe4cRUMRlRycb-tDhY1rsDAo("
+    "Lcom/android/quickstep/views/RecentsView;Landroid/view/View;)V"
+]
+m_update_scroll = dp.methods["Lcom/android/quickstep/views/RecentsView;->updateMinAndMaxScrollX()V"]
+
+f_light_col = dp.fields["Lcom/android/launcher3/taskbar/StashedHandleView;->mStashedHandleLightColor:I"]
+f_dark_col = dp.fields["Lcom/android/launcher3/taskbar/StashedHandleView;->mStashedHandleDarkColor:I"]
+f_action_ss = dp.fields["Lcom/android/launcher3/R$id;->action_screenshot:I"]
+f_overview_panel = dp.fields["Lcom/android/launcher3/R$id;->overview_panel:I"]
+f_disallow_clear = dp.fields["Lcom/android/quickstep/views/RecentsView;->mDisallowScrollToClearAll:Z"]
+t_recents_view = dp.type_to_idx["Lcom/android/quickstep/views/RecentsView;"]
+
+# A1. TaskbarDragLayer.dispatchDraw(Canvas)V -> return-void (never draw gesture pill or 3 virtual buttons!)
+coff = dp.code_offs["Lcom/android/launcher3/taskbar/TaskbarDragLayer;->dispatchDraw(Landroid/graphics/Canvas;)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 55
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 0, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *([0x000E] + [0x0000] * (isz - 1)))
+print("Patched TaskbarDragLayer.dispatchDraw -> return-void")
+
+# A2. StashedHandleView.<init>(Context, AttributeSet, int, int)V -> transparent colors + setBackgroundColor(0)
+coff = dp.code_offs["Lcom/android/launcher3/taskbar/StashedHandleView;-><init>(Landroid/content/Context;Landroid/util/AttributeSet;II)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 32
+words = list(struct.unpack_from(f"<{isz}H", dp.dex, coff + 16))
+assert words[0x0F] == 0x0260  # sget v2, taskbar_stashed_handle_light_color
+rep = [
+    0x0212,                          # const/4 v2, 0
+    0x0259, f_light_col,             # iput v2, v0, mStashedHandleLightColor
+    0x0259, f_dark_col,              # iput v2, v0, mStashedHandleDarkColor
+    0x206E, m_set_bg, 0x0020,        # invoke-virtual {v0, v2}, View.setBackgroundColor(0)
+    0x000E,                          # return-void
+]
+rep += [0x0000] * (17 - len(rep))
+words[0x0F:0x20] = rep
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, outs, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *words)
+print("Patched StashedHandleView.<init> -> #00000000")
+
+# A3. StashedHandleView.updateHandleColor(ZZ)V -> setBackgroundColor(0)
+coff = dp.code_offs["Lcom/android/launcher3/taskbar/StashedHandleView;->updateHandleColor(ZZ)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 70
+insns = [
+    0x0012,                          # const/4 v0, 0
+    0x206E, m_set_bg, 0x0002,        # invoke-virtual {v2, v0}, View.setBackgroundColor(0)
+    0x000E,                          # return-void
+] + [0x0000] * (isz - 5)
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 2, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *insns)
+print("Patched StashedHandleView.updateHandleColor -> #00000000")
+
+# A4. StashedHandleViewController.init(TaskbarControllers)V -> alpha 0f & skip initRegionSampler
+coff = dp.code_offs["Lcom/android/launcher3/taskbar/StashedHandleViewController;->init(Lcom/android/launcher3/taskbar/TaskbarControllers;)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 193
+words = list(struct.unpack_from(f"<{isz}H", dp.dex, coff + 16))
+assert words[0x70] == 0x2101  # move v1, v2 (1.0f)
+assert words[0x9D] == 0x106E  # invoke-virtual {v3}, initRegionSampler()V
+words[0x70] = 0x0112          # const/4 v1, 0 (0.0f)
+words[0x9D:0xA0] = [0x0000, 0x0000, 0x0000]
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, outs, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *words)
+print("Patched StashedHandleViewController.init -> alpha=0f, no luma sampler")
+
+# A5. NearestTouchFrame.onTouchEvent(MotionEvent)Z -> return false
+coff = dp.code_offs["Lcom/android/launcher3/taskbar/navbutton/NearestTouchFrame;->onTouchEvent(Landroid/view/MotionEvent;)Z"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 115
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 0, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *([0x0012, 0x000F] + [0x0000] * (isz - 2)))
+print("Patched NearestTouchFrame.onTouchEvent -> return false")
+
+# B1. OverviewActionsView.onClick(View)V -> @id/action_screenshot triggers RecentsView.dismissAllTasks!
+coff = dp.code_offs["Lcom/android/quickstep/views/OverviewActionsView;->onClick(Landroid/view/View;)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 39 and ins == 2
+onclick_insns = [
+    0x106E, m_get_id, 0x0003,        # 0000: invoke-virtual {v3}, View.getId()I
+    0x000A,                          # 0003: move-result v0
+    0x0160, f_action_ss,             # 0004: sget v1, R$id.action_screenshot
+    0x1033, 0x0015,                  # 0006: if-ne v0, v1, +0x15 -> 001b (return-void)
+    0x106E, m_get_root, 0x0002,      # 0008: invoke-virtual {v2}, FrameLayout.getRootView()View
+    0x010C,                          # 000b: move-result-object v1
+    0x0060, f_overview_panel,        # 000c: sget v0, R$id.overview_panel
+    0x206E, m_find_view, 0x0001,     # 000e: invoke-virtual {v1, v0}, View.findViewById(I)View
+    0x000C,                          # 0011: move-result-object v0
+    0x0120, t_recents_view,          # 0012: instance-of v1, v0, RecentsView
+    0x0138, 0x0007,                  # 0014: if-eqz v1, +0x07 -> 001b (return-void)
+    0x001F, t_recents_view,          # 0016: check-cast v0, RecentsView
+    0x2071, m_dismiss_lambda, 0x0030,# 0018: invoke-static {v0, v3}, RecentsView.$r8$lambda$...(RecentsView, View)V
+    0x000E,                          # 001b: return-void
+]
+assert len(onclick_insns) == 28
+onclick_insns += [0x0000] * (isz - len(onclick_insns))
+struct.pack_into("<HHHHII", dp.dex, coff, 4, 2, 2, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *onclick_insns)
+print("Patched OverviewActionsView.onClick -> RecentsView.dismissAllTasks")
+
+# B2. OverviewActionsView.updateDisabledFlags(IZ)V -> always enabled (even on FLAG_SECURE / scrolling cards)
+coff = dp.code_offs["Lcom/android/quickstep/views/OverviewActionsView;->updateDisabledFlags(IZ)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 25
+words = list(struct.unpack_from(f"<{isz}H", dp.dex, coff + 16))
+assert words[0x14] == 0x0212  # const/4 v2, 0
+words[0x14] = 0x1212          # const/4 v2, 1
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, outs, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *words)
+print("Patched OverviewActionsView.updateDisabledFlags -> always enabled")
+
+# B3. OverviewActionsView.updateActionButtonsVisibility()V -> always show single-task bar (even on split pairs)
+coff = dp.code_offs["Lcom/android/quickstep/views/OverviewActionsView;->updateActionButtonsVisibility()V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 95
+words = list(struct.unpack_from(f"<{isz}H", dp.dex, coff + 16))
+assert words[0x05] == 0x6155  # iget-boolean v1, v6, mIsGroupedTask
+words[0x05] = 0x0112          # const/4 v1, 0
+words[0x06] = 0x0000          # nop
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, outs, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *words)
+print("Patched OverviewActionsView.updateActionButtonsVisibility -> always visible")
+
+# B4. ClearAllButton.draw(Canvas)V -> return-void (never draw leftmost Clear All button!)
+coff = dp.code_offs["Lcom/android/quickstep/views/ClearAllButton;->draw(Landroid/graphics/Canvas;)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 14
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 0, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *([0x000E] + [0x0000] * (isz - 1)))
+print("Patched ClearAllButton.draw -> return-void")
+
+# B5a. RecentsView.<init>(Context, AttributeSet, int)V -> mDisallowScrollToClearAll = true & mClearAllButton.setClickable(false)
+coff = dp.code_offs["Lcom/android/quickstep/views/RecentsView;-><init>(Landroid/content/Context;Landroid/util/AttributeSet;I)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 546
+words = list(struct.unpack_from(f"<{isz}H", dp.dex, coff + 16))
+assert words[0x14D] == 0x0222  # new-instance v2, RecentsView$$ExternalSyntheticLambda15
+assert words[0x152] == 0x206E  # invoke-virtual {v1, v2}, Button.setOnClickListener
+rv_init_rep = [
+    0x1212,                          # 014d: const/4 v2, 1
+    0xC25C, f_disallow_clear,        # 014e: iput-boolean v2, v12, mDisallowScrollToClearAll
+    0x206E, m_btn_clickable, 0x00F1, # 0150: invoke-virtual {v1, v15}, Button.setClickable(false)
+    0x0000, 0x0000,                  # 0153..0154: nop, nop
+]
+assert len(rv_init_rep) == 8
+words[0x14D:0x155] = rv_init_rep
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, outs, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *words)
+print("Patched RecentsView.<init> -> mDisallowScrollToClearAll=true, mClearAllButton unclickable")
+
+# B5b. RecentsView.setDisallowScrollToClearAll(Z)V -> always force true!
+coff = dp.code_offs["Lcom/android/quickstep/views/RecentsView;->setDisallowScrollToClearAll(Z)V"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz == 10
+set_disallow_insns = [
+    0x1012,                          # 0000: const/4 v0, 1
+    0x105C, f_disallow_clear,        # 0001: iput-boolean v0, v1, mDisallowScrollToClearAll
+    0x106E, m_update_scroll, 0x0001, # 0003: invoke-virtual {v1}, RecentsView.updateMinAndMaxScrollX()V
+    0x000E,                          # 0006: return-void
+    0x0000, 0x0000, 0x0000,          # 0007..0009: nop*3
+]
+assert len(set_disallow_insns) == 10
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 1, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *set_disallow_insns)
+print("Patched RecentsView.setDisallowScrollToClearAll -> always true")
+
+patched_dex2 = dp.finalize()
+
+with tempfile.TemporaryDirectory() as td:
+    dex2_tmp = os.path.join(td, "classes2.dex")
+    with open(dex2_tmp, "wb") as f:
+        f.write(patched_dex2)
+    subprocess.check_call([DEXDUMP, "-c", dex2_tmp], stdout=subprocess.DEVNULL)
+    dump2 = subprocess.check_output([DEXDUMP, "-d", dex2_tmp], text=True, errors="ignore")
+    for check_str in [
+        "com.android.quickstep.views.OverviewActionsView.onClick:",
+        "com.android.quickstep.views.RecentsView.setDisallowScrollToClearAll:",
+    ]:
+        p = dump2.find(check_str)
+        nm = dump2.find("      catches", p)
+        print(f"=== Verified dexdump: {check_str} ===")
+        print(dump2[p:nm])
+
+    unaligned = os.path.join(td, "unaligned.apk")
+    aligned = os.path.join(td, "aligned.apk")
+    with zipfile.ZipFile(unaligned, "w") as zout:
+        for info, data in orig_entries:
+            fn = info.filename
+            if fn.startswith("META-INF/") and (fn.endswith(".SF") or fn.endswith(".RSA") or fn.endswith(".DSA") or fn.endswith(".EC") or fn == "META-INF/MANIFEST.MF"):
+                continue
+            zi = zipfile.ZipInfo(filename=fn, date_time=info.date_time)
+            if fn == "resources.arsc" or fn.endswith(".so"):
+                zi.compress_type = zipfile.ZIP_STORED
+            else:
+                zi.compress_type = info.compress_type
+            zi.external_attr = info.external_attr
+            if fn == "classes2.dex":
+                payload = patched_dex2
+            elif fn == "res/layout/overview_actions_container.xml":
+                payload = patched_axml
+            else:
+                payload = data
+            zout.writestr(zi, payload)
+
+    subprocess.check_call([ZIPALIGN, "-p", "-f", "4", unaligned, aligned])
+    subprocess.check_call([
+        JAVA, "-jar", APKSIGNER, "sign",
+        "--ks", KEYSTORE,
+        "--ks-key-alias", "jellystar",
+        "--ks-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
+        "--key-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
+        "--out", OUT_APK,
+        aligned,
+    ])
+    subprocess.check_call([JAVA, "-jar", APKSIGNER, "verify", OUT_APK])
+    print("=== Verified aapt2 xmltree of patched overview_actions_container.xml ===")
+    print(subprocess.check_output([AAPT2, "dump", "xmltree", OUT_APK, "--file", "res/layout/overview_actions_container.xml"], text=True))
+
+print("Successfully built patched Launcher3QuickStep.apk:", os.path.getsize(OUT_APK), "bytes")

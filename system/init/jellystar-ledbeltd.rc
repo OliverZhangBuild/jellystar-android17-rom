@@ -1,0 +1,5 @@
+service jellystar_ledbeltd /system/system_ext/bin/ledbeltd
+    class late_start
+    user root
+    group root inet input
+    seclabel u:r:init_gsi:s0

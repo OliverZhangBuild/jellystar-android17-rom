@@ -1,0 +1,19 @@
+# Unihertz Jelly Star (MT6789 Helio G99 / 8GB LPDDR4X / UFS 2.2 / 2000mAh)
+# Post-boot VM, ZRAM, UFS 2.2, LMKD PSI, and EAS uclamp tuning (V11)
+
+on property:sys.boot_completed=1
+    # Apply LMKD 8GB RAM + 480x854 PSI overrides (triggers lmkd --reinit via lmkd.rc)
+    setprop persist.device_config.lmkd_native.psi_partial_stall_ms 70
+    setprop persist.device_config.lmkd_native.psi_complete_stall_ms 250
+    setprop persist.device_config.lmkd_native.thrashing_limit 50
+    setprop persist.device_config.lmkd_native.swap_free_low_percentage 15
+
+    # EAS uclamp (Helio G99 2xA76 + 6xA55): snappy foreground, capped background for 2000mAh
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/foreground/cpu.uclamp.latency_sensitive 1
+    write /dev/cpuctl/background/cpu.uclamp.max 50
+    write /dev/cpuctl/system-background/cpu.uclamp.max 60
+    write /proc/sys/net/ipv4/tcp_fastopen 3
+
+    # Run after init.mt6789.rc's boot_completed writes to finalize VM/ZRAM & UFS 2.2 tuning
+    exec_background u:r:init_gsi:s0 root -- /system/bin/sh -c "sleep 3; echo 60 > /proc/sys/vm/swappiness; echo 0 > /proc/sys/vm/page-cluster; echo 80 > /proc/sys/vm/vfs_cache_pressure; echo 15 > /proc/sys/vm/dirty_ratio; echo 5 > /proc/sys/vm/dirty_background_ratio; echo 128 > /sys/block/sda/queue/read_ahead_kb; echo 128 > /sys/block/sdb/queue/read_ahead_kb; echo 256 > /sys/block/sdc/queue/read_ahead_kb"

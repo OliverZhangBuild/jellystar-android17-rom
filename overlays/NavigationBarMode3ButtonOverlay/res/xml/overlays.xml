@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<overlay>
+    <item target="bool/config_allowSeamlessRotationDespiteNavBarMoving" value="@bool/config_allowSeamlessRotationDespiteNavBarMoving" />
+    <item target="bool/config_attachNavBarToAppDuringTransition" value="@bool/config_attachNavBarToAppDuringTransition" />
+    <item target="bool/config_imeDrawsImeNavBar" value="@bool/config_imeDrawsImeNavBar" />
+    <item target="bool/config_navBarAlwaysShowOnSideEdgeGesture" value="@bool/config_navBarAlwaysShowOnSideEdgeGesture" />
+    <item target="bool/config_navBarCanMove" value="@bool/config_navBarCanMove" />
+    <item target="bool/config_navBarNeedsScrim" value="@bool/config_navBarNeedsScrim" />
+    <item target="bool/config_navBarTapThrough" value="@bool/config_navBarTapThrough" />
+    <item target="dimen/config_backGestureInset" value="@dimen/config_backGestureInset" />
+    <item target="dimen/navigation_bar_frame_height" value="@dimen/navigation_bar_frame_height" />
+    <item target="dimen/navigation_bar_gesture_height" value="@dimen/navigation_bar_gesture_height" />
+    <item target="dimen/navigation_bar_height" value="@dimen/navigation_bar_height" />
+    <item target="dimen/navigation_bar_height_landscape" value="@dimen/navigation_bar_height_landscape" />
+    <item target="dimen/navigation_bar_width" value="@dimen/navigation_bar_width" />
+    <item target="integer/config_navBarInteractionMode" value="@integer/config_navBarInteractionMode" />
+    <item target="integer/config_navBarOpacityMode" value="@integer/config_navBarOpacityMode" />
+</overlay>

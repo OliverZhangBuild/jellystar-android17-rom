@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.android.systemui.statusbar.pipeline.mobile.ui.view.ModernShadeCarrierGroupMobileView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:theme="@*com.android.systemui:style/Theme.SystemUI.QuickSettings.Header"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:id="@*com.android.systemui:id/carrier_combo"
+    android:layout_width="0dp"
+    android:layout_height="0dp"
+    android:alpha="0">
+
+    <com.android.systemui.util.AutoMarqueeTextView
+        android:textAppearance="@*com.android.systemui:style/TextAppearance.QS.Status"
+        android:id="@*com.android.systemui:id/mobile_carrier_text"
+        android:visibility="gone"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:maxWidth="0dp"
+        android:maxEms="0"
+        android:maxLength="0"
+        android:textSize="0dp"
+        android:textColor="#00000000"
+        android:alpha="0"
+        android:singleLine="true"
+        android:marqueeRepeatLimit="marquee_forever"
+        android:textDirection="locale"
+        android:layout_marginEnd="0dp" />
+
+    <include layout="@*com.android.systemui:layout/status_bar_mobile_signal_group_new" />
+</com.android.systemui.statusbar.pipeline.mobile.ui.view.ModernShadeCarrierGroupMobileView>
