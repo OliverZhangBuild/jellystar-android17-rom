@@ -46,9 +46,7 @@ ro.lmk.thrashing_limit_decay=50
 ro.lmk.swap_free_low_percentage=15
 ro.lmk.downgrade_pressure=70
 ro.surface_flinger.use_content_detection_for_refresh_rate=false
-debug.sf.enable_gl_backpressure=1
 debug.sf.enable_layer_caching=1
-debug.sf.no_vsyncs_on_screen_off=1
 debug.sf.enable_transaction_tracing=0
 debug.sf.layer_history_trace=0
 """
@@ -62,7 +60,7 @@ for ext_path, loc_path in bp_specs:
     subprocess.check_call([DEBUGFS, "-R", f"dump {ext_path} {loc_path}", V10_IMG], stderr=subprocess.DEVNULL)
     txt = open(loc_path, "r", encoding="utf-8").read()
     assert "1793547706" in txt, f"Missing 1793547706 in {ext_path}"
-    new_txt = txt.replace("1793547706", "1793547709")
+    new_txt = txt.replace("1793547706", "1793547710")
     if ext_path == "system/build.prop":
         assert "dalvik.vm.usap_pool_enabled=false" in new_txt
         assert "persist.traced.enable=1" in new_txt
@@ -90,6 +88,7 @@ for d in mkdir_dirs:
     cmds.append(f"ea_set -f {selinux_file} {d} security.selinux")
 
 inject_specs = [
+    (os.path.join(PATCH_DIR, "JellyStarCarrierOverlay.apk"), "system/product/overlay/JellyStarCarrierOverlay.apk", "0100644"),
     (os.path.join(PATCH_DIR, "Launcher3QuickStep.apk"), "system/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk", "0100644"),
     (os.path.join(PATCH_DIR, "NavigationBarMode3ButtonOverlay.apk"), "system/product/overlay/NavigationBarMode3Button/NavigationBarMode3ButtonOverlay.apk", "0100644"),
     (os.path.join(PATCH_DIR, "NavigationBarModeGesturalOverlay.apk"), "system/product/overlay/NavigationBarModeGestural/NavigationBarModeGesturalOverlay.apk", "0100644"),
@@ -100,6 +99,8 @@ inject_specs = [
     (os.path.join(PATCH_DIR, "prod_battery_fail.png"), "system/product/etc/res/images/charger/battery_fail.png", "0100644"),
     (os.path.join(PATCH_DIR, "prod_battery_fail.png"), "system/product/etc/res/images/charger/battery_overheat.png", "0100644"),
     (os.path.join(PATCH_DIR, "font_percent.png"), "system/product/etc/res/images/charger/font_percent.png", "0100644"),
+    (os.path.join(PATCH_DIR, "battery_scale.png"), "system/etc/res/images/charger/battery_scale.png", "0100644"),
+    (os.path.join(PATCH_DIR, "battery_fail.png"), "system/etc/res/images/charger/battery_fail.png", "0100644"),
     (os.path.join(TMP_DIR, "system_build.prop"), "system/build.prop", "0100600"),
     (os.path.join(TMP_DIR, "product_build.prop"), "system/product/etc/build.prop", "0100600"),
     (os.path.join(TMP_DIR, "system_ext_build.prop"), "system/system_ext/etc/build.prop", "0100600"),

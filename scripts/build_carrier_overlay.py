@@ -16,9 +16,12 @@ KEYSTORE = os.environ.get("WORK_DIR", ".") + "/lights_app/release.jks"
 if os.path.exists(WORK):
     shutil.rmtree(WORK)
 os.makedirs(os.path.join(WORK, "res/values"), exist_ok=True)
+os.makedirs(os.path.join(WORK, "res/values-zh-rCN"), exist_ok=True)
+os.makedirs(os.path.join(WORK, "res/values-zh-rTW"), exist_ok=True)
 os.makedirs(os.path.join(WORK, "res/values-sw372dp"), exist_ok=True)
 os.makedirs(os.path.join(WORK, "res/values-sw600dp"), exist_ok=True)
 os.makedirs(os.path.join(WORK, "res/values-sw900dp"), exist_ok=True)
+os.makedirs(os.path.join(WORK, "res/drawable"), exist_ok=True)
 os.makedirs(os.path.join(WORK, "res/layout"), exist_ok=True)
 os.makedirs(os.path.join(WORK, "res/xml"), exist_ok=True)
 
@@ -26,8 +29,8 @@ with open(os.path.join(WORK, "AndroidManifest.xml"), "w") as f:
     f.write("""<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.jellystar.overlay.carrier"
-    android:versionCode="5"
-    android:versionName="1.4">
+    android:versionCode="6"
+    android:versionName="1.5">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="37" />
     <application android:hasCode="false" />
     <overlay
@@ -43,20 +46,28 @@ with open(os.path.join(WORK, "res/xml/overlays.xml"), "w") as f:
 <overlay>
     <item target="color/navigation_bar_home_handle_dark_color" value="@color/navigation_bar_home_handle_dark_color" />
     <item target="color/navigation_bar_home_handle_light_color" value="@color/navigation_bar_home_handle_light_color" />
+    <item target="dimen/empty_shade_horizontal_padding" value="@dimen/empty_shade_horizontal_padding" />
+    <item target="dimen/empty_shade_icon_bottom_margin" value="@dimen/empty_shade_icon_bottom_margin" />
+    <item target="dimen/empty_shade_icon_size" value="@dimen/empty_shade_icon_size" />
+    <item target="dimen/empty_shade_vertical_padding" value="@dimen/empty_shade_vertical_padding" />
     <item target="dimen/keyguard_carrier_text_margin" value="@dimen/keyguard_carrier_text_margin" />
     <item target="dimen/navigation_handle_radius" value="@dimen/navigation_handle_radius" />
     <item target="dimen/navigation_home_handle_additional_height_for_animation" value="@dimen/navigation_home_handle_additional_height_for_animation" />
     <item target="dimen/navigation_home_handle_additional_width_for_animation" value="@dimen/navigation_home_handle_additional_width_for_animation" />
     <item target="dimen/navigation_home_handle_width" value="@dimen/navigation_home_handle_width" />
     <item target="dimen/qs_carrier_margin_width" value="@dimen/qs_carrier_margin_width" />
+    <item target="drawable/ic_trophy" value="@drawable/ic_trophy" />
     <item target="integer/shade_carrier_max_em" value="@integer/shade_carrier_max_em" />
+    <item target="layout/empty_shade_view" value="@layout/empty_shade_view" />
     <item target="layout/keyguard_status_bar" value="@layout/keyguard_status_bar" />
     <item target="layout/operator_name" value="@layout/operator_name" />
     <item target="layout/shade_carrier" value="@layout/shade_carrier" />
     <item target="layout/shade_carrier_new" value="@layout/shade_carrier_new" />
+    <item target="string/caught_up_shade_text" value="@string/caught_up_shade_text" />
     <item target="string/config_navBarLayout" value="@string/config_navBarLayout" />
     <item target="string/config_navBarLayoutHandle" value="@string/config_navBarLayoutHandle" />
     <item target="string/config_navBarLayoutQuickstep" value="@string/config_navBarLayoutQuickstep" />
+    <item target="string/empty_shade_text" value="@string/empty_shade_text" />
 </overlay>
 """)
 
@@ -65,6 +76,10 @@ with open(os.path.join(WORK, "res/values/values.xml"), "w") as f:
 <resources>
     <color name="navigation_bar_home_handle_dark_color">#00000000</color>
     <color name="navigation_bar_home_handle_light_color">#00000000</color>
+    <dimen name="empty_shade_horizontal_padding">0dp</dimen>
+    <dimen name="empty_shade_icon_bottom_margin">0dp</dimen>
+    <dimen name="empty_shade_icon_size">0dp</dimen>
+    <dimen name="empty_shade_vertical_padding">0dp</dimen>
     <dimen name="keyguard_carrier_text_margin">0dp</dimen>
     <dimen name="navigation_handle_radius">0dp</dimen>
     <dimen name="navigation_home_handle_additional_height_for_animation">0dp</dimen>
@@ -72,10 +87,77 @@ with open(os.path.join(WORK, "res/values/values.xml"), "w") as f:
     <dimen name="navigation_home_handle_width">0dp</dimen>
     <dimen name="qs_carrier_margin_width">0dp</dimen>
     <integer name="shade_carrier_max_em">0</integer>
+    <string name="caught_up_shade_text" translatable="false"></string>
     <string name="config_navBarLayout" translatable="false">space;space;space</string>
     <string name="config_navBarLayoutHandle" translatable="false">space;space;space</string>
     <string name="config_navBarLayoutQuickstep" translatable="false">space;space;space</string>
+    <string name="empty_shade_text" translatable="false"></string>
 </resources>
+""")
+
+for loc_dir in ("res/values-zh-rCN", "res/values-zh-rTW"):
+    with open(os.path.join(WORK, loc_dir, "values.xml"), "w") as f:
+        f.write("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="caught_up_shade_text"></string>
+    <string name="empty_shade_text"></string>
+</resources>
+""")
+
+with open(os.path.join(WORK, "res/drawable/ic_trophy.xml"), "w") as f:
+    f.write("""<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#00000000" />
+    <size android:width="0dp" android:height="0dp" />
+</shape>
+""")
+
+with open(os.path.join(WORK, "res/layout/empty_shade_view.xml"), "w") as f:
+    f.write("""<?xml version="1.0" encoding="utf-8"?>
+<com.android.systemui.statusbar.notification.emptyshade.ui.view.EmptyShadeIconView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@*com.android.systemui:id/empty_shade_view"
+    android:visibility="gone"
+    android:alpha="0"
+    android:layout_width="0dp"
+    android:layout_height="0dp">
+
+    <LinearLayout
+        android:gravity="center"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:id="@*com.android.systemui:id/content"
+        android:visibility="gone"
+        android:alpha="0"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:padding="0dp">
+
+        <ImageView
+            android:id="@*com.android.systemui:id/icon"
+            android:visibility="gone"
+            android:alpha="0"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_marginBottom="0dp"
+            android:src="@android:color/transparent"
+            android:scaleType="fitCenter"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:textAppearance="@*com.android.systemui:style/TextAppearance.NotificationShadeText"
+            android:gravity="center"
+            android:id="@*com.android.systemui:id/text"
+            android:visibility="gone"
+            android:alpha="0"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:textSize="0dp"
+            android:textColor="#00000000"
+            android:text="" />
+    </LinearLayout>
+</com.android.systemui.statusbar.notification.emptyshade.ui.view.EmptyShadeIconView>
 """)
 
 with open(os.path.join(WORK, "res/values-sw372dp/values.xml"), "w") as f:
@@ -307,11 +389,11 @@ subprocess.check_call([ZIPALIGN, "-f", "4", unaligned_apk, aligned_apk])
 subprocess.check_call([
     JAVA, "-jar", APKSIGNER, "sign",
     "--ks", KEYSTORE,
-    "--ks-key-alias", "jellystar",
-    "--ks-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
-    "--key-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
+    "--ks-key-alias", os.environ.get("KEY_ALIAS", "release"),
+    "--ks-pass", "env:KEYSTORE_PASS",
+    "--key-pass", "env:KEYSTORE_PASS",
     "--out", OUT_APK,
     aligned_apk,
 ])
 subprocess.check_call([JAVA, "-jar", APKSIGNER, "verify", OUT_APK])
-print("Built JellyStarCarrierOverlay.apk v1.4 successfully:", os.path.getsize(OUT_APK), "bytes")
+print("Built JellyStarCarrierOverlay.apk v1.5 successfully:", os.path.getsize(OUT_APK), "bytes")

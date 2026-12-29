@@ -2,6 +2,10 @@
 <resources>
     <color name="navigation_bar_home_handle_dark_color">#00000000</color>
     <color name="navigation_bar_home_handle_light_color">#00000000</color>
+    <dimen name="empty_shade_horizontal_padding">0dp</dimen>
+    <dimen name="empty_shade_icon_bottom_margin">0dp</dimen>
+    <dimen name="empty_shade_icon_size">0dp</dimen>
+    <dimen name="empty_shade_vertical_padding">0dp</dimen>
     <dimen name="keyguard_carrier_text_margin">0dp</dimen>
     <dimen name="navigation_handle_radius">0dp</dimen>
     <dimen name="navigation_home_handle_additional_height_for_animation">0dp</dimen>
@@ -9,7 +13,9 @@
     <dimen name="navigation_home_handle_width">0dp</dimen>
     <dimen name="qs_carrier_margin_width">0dp</dimen>
     <integer name="shade_carrier_max_em">0</integer>
+    <string name="caught_up_shade_text" translatable="false"></string>
     <string name="config_navBarLayout" translatable="false">space;space;space</string>
     <string name="config_navBarLayoutHandle" translatable="false">space;space;space</string>
     <string name="config_navBarLayoutQuickstep" translatable="false">space;space;space</string>
+    <string name="empty_shade_text" translatable="false"></string>
 </resources>

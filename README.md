@@ -27,7 +27,8 @@
 ### 2. Minimalist Small-Screen UI & Bloat Removal / 3 寸小屏极简定制
 - **Debloated**: Removed microG, Wireless Emergency Alerts, Terminal, Shizuku, and stock launcher bloat; defaults cleanly to **Mako Launcher** patched with **Omarchy** color palettes (Tokyo Night, Dracula, Catppuccin, Nord, Gruvbox, etc. — `patches/mako`).
 - **CameraLite Rear-Only Edition (`patches/cameralite`)**: Stripped front-camera/snapshot clutter for crisp rear photo/QR/video capture, and hooked the thumbnail Gallery button directly into the installed native Gallery app (zero Google Photos crash).
-- **Clean Typography Settings & Status Bar (`overlays/JellyStarSettingsOverlay` + `overlays/JellyStarCarrierOverlay`)**: Removed circular icon clutter in Settings with balanced left padding; hidden carrier label in status bar & lockscreen.
+- **Clean Typography Settings, Status Bar & Empty Notification Shade (`overlays/JellyStarSettingsOverlay` + `overlays/JellyStarCarrierOverlay`)**: Removed circular icon clutter in Settings with balanced left padding; hidden carrier label in status bar & lockscreen; removed the `"You're all caught up 🏆"` empty notification shade banner.
+- **Zero Bottom Inset (`0px` full-bleed)**: Patched `TaskbarStashController.getContentHeightToReportToApps()` -> `0` and zeroed `navigation_bar_height` (`0dp`) so apps like AntennaPod and Neriplayer use 100% of the screen bottom while retaining `32dp` bottom swipe-up and `30dp` side back gestures.
 - **Recents Upgrade (`patches/launcher3` + `patches/services`)**: Replaced bottom `Screenshot` action with direct **`Clear all`** and removed the awkward far-left scroll-to-clear button.
 - **Strict Rotation Lock**: Prevents unintended auto-rotation on the tiny 3.0" display unless explicitly enabled.
 
@@ -36,13 +37,13 @@
 - **Native 480×854 @ 30fps Boot Animation**: Eliminates the clipped/overflowing `512×128` AOSP fallback `ANDROID` mask; seamlessly transitions from Bootloader `Slot 0`/`Slot 38` into a smooth rotating Android 17 spiral with subtle shimmer.
 - **Fixed MT6789 Offline Charging + OnePlus-Style Dynamic Ring (`system/init/charger.rc` + `system/charger/animation.txt`)**:
   - Fixes SELinux `dri_device` denial on `/dev/dri/card0` (via `u:r:init_gsi:s0` domain) so `/system/bin/charger` takes over display cleanly from Bootloader `Slot 2`.
-  - 40-frame full-color 24-bit RGB energy ring across 5 SOC tiers (`0–19%`, `20–49%`, `50–79%`, `80–99%`, and **100% closed glowing emerald ring**) with centered live `0%–100%` geometric percentage readout.
+  - 40-frame full-color 24-bit RGB energy ring encoded in Android `libminui`'s native row-interlaced (`y % frames`) format across 5 SOC tiers (`0–19%`, `20–49%`, `50–79%`, `80–99%`, and **100% closed glowing emerald ring**) with centered live `0%–100%` geometric percentage readout.
   - Enables `ro.charger.enable_suspend=true` so the screen blanks cleanly after animation cycles and the Helio G99 enters deep suspend — fixing trickle-charge stalls when charging from 0%.
 
 ### 4. Helio G99 / 8GB RAM / UFS 2.2 / 2000mAh Tuning (V11)
 Every tuning parameter is verified against Android 17 system binaries and live `MT6789` sysfs nodes (no placebo `build.prop` tweaks):
 - **ART & App Cold Launch**: Enabled `dalvik.vm.usap_pool_enabled=true` (Zygote worker pre-forking); balanced 8-core `dex2oat` threads (`boot=8`, `install=6`, `bg=4`).
-- **2000mAh Battery Savings**: Disabled always-on Perfetto tracing daemons (`persist.traced.enable=0`, stopping `traced` & `traced_probes`), enabled `debug.sf.no_vsyncs_on_screen_off=1`, and capped background EAS uclamp (`background=50%`, `system-background=60%`).
+- **2000mAh Battery Savings**: Disabled always-on Perfetto tracing daemons (`persist.traced.enable=0`, stopping `traced` & `traced_probes`) and capped background EAS uclamp (`background=50%`, `system-background=75%`) while keeping SurfaceFlinger VSyncs intact on screen-off for instant screen-off fingerprint wake & unlock.
 - **8GB LPDDR4X + ZRAM & LMKD**: Lowered aggressive swap churn (`vm.swappiness=60`, `vm.vfs_cache_pressure=80`, `vm.page-cluster=0`) and tuned LMKD PSI thresholds (`psi_partial=70ms`, `psi_complete=250ms`, `thrashing_limit=50`, `swap_free_low=15%`) for far better background app retention on the 480×854 low-texture display.
 - **Samsung UFS 2.2 Random I/O**: Reduced oversized `1024KB`/`512KB` read-ahead to `128KB` (`sda`/`sdb`) and `256KB` (`sdc`), plus `tcp_fastopen=3`.
 - **Fixed 60Hz ST7701S + Mali-G57 MC2**: Disabled redundant VRR refresh-rate content detection (`ro.surface_flinger.use_content_detection_for_refresh_rate=false`), enabled `debug.sf.enable_layer_caching=1`, and enabled `top-app`/`foreground` `cpu.uclamp.latency_sensitive=1`.

@@ -304,7 +304,7 @@ def render_warp_fail_frame() -> Image.Image:
 
 
 # --- 3. Build 40-frame OnePlus-style full-color sprite sheet + animation.txt + font_percent.png ---
-print("1. Rendering 40-frame OnePlus-style dynamic charging sprite sheet (360x14400 RGB)...")
+print("1. Rendering 40-frame OnePlus-style dynamic charging sprite sheet (360x14400 RGB, minui row-interlaced)...")
 TIERS = [
     # (min_lvl, max_lvl, disp_ms, frac, full_mode, low_mode)
     (0,   19,  85, 0.18, False, True),
@@ -316,7 +316,51 @@ TIERS = [
 FRAMES_PER_TIER = 8
 TOTAL_FRAMES = len(TIERS) * FRAMES_PER_TIER
 
-sheet = Image.new("RGB", (360, 360 * TOTAL_FRAMES), (0, 0, 0))
+
+def encode_minui_interlaced_png(frames_rgb: list) -> bytes:
+    """
+    Encode a sequence of same-sized RGB PIL Images into Android libminui's
+    res_create_multi_display_surface() ROW-INTERLACED PNG format:
+      PNG row y_png -> frame (y_png % num_frames), row (y_png // num_frames)
+    with a PNG tEXt chunk: Frames=<num_frames>.
+    """
+    n_frames = len(frames_rgb)
+    w, h = frames_rgb[0].size
+    stride = w * 3
+    raw_list = [fr.convert("RGB").tobytes() for fr in frames_rgb]
+    interlaced = bytearray(w * h * n_frames * 3)
+    pos = 0
+    for r in range(h):
+        off = r * stride
+        end = off + stride
+        for f in range(n_frames):
+            interlaced[pos : pos + stride] = raw_list[f][off:end]
+            pos += stride
+    sheet_im = Image.frombytes("RGB", (w, h * n_frames), bytes(interlaced))
+    buf = io.BytesIO()
+    sheet_im.save(buf, format="PNG", optimize=True)
+    return inject_png_text_chunk(buf.getvalue(), "Frames", str(n_frames))
+
+
+def decode_minui_interlaced_png(png_path: str) -> list:
+    """Exact Python replica of libminui res_create_multi_display_surface() for verification."""
+    im = Image.open(png_path)
+    n_frames = int(im.info["Frames"])
+    rgb = im.convert("RGB")
+    w, total_h = rgb.size
+    assert total_h % n_frames == 0
+    fh = total_h // n_frames
+    stride = w * 3
+    raw = rgb.tobytes()
+    out = [bytearray(w * fh * 3) for _ in range(n_frames)]
+    for y in range(total_h):
+        f = y % n_frames
+        r = y // n_frames
+        out[f][r * stride : (r + 1) * stride] = raw[y * stride : (y + 1) * stride]
+    return [Image.frombytes("RGB", (w, fh), bytes(b)) for b in out]
+
+
+frames_list = []
 anim_lines = [
     "animation: 15 1 charger/battery_scale",
     "fail: charger/battery_fail",
@@ -324,27 +368,43 @@ anim_lines = [
 ]
 sample_frames = {}
 
-f_idx = 0
 for t_idx, (min_l, max_l, disp_ms, frac, full_m, low_m) in enumerate(TIERS):
     for k in range(FRAMES_PER_TIER):
         phase = k / float(FRAMES_PER_TIER)
         fr = render_warp_ring_frame(frac, phase, full_mode=full_m, low_mode=low_m)
-        sheet.paste(fr, (0, f_idx * 360))
+        frames_list.append(fr)
         anim_lines.append(f"frame: {disp_ms} {min_l} {max_l}")
         if k in (0, 3):
             sample_frames[(t_idx, k)] = fr
-        f_idx += 1
 
-buf = io.BytesIO()
-sheet.save(buf, format="PNG", optimize=True)
-prod_scale_png = inject_png_text_chunk(buf.getvalue(), "Frames", str(TOTAL_FRAMES))
+prod_scale_png = encode_minui_interlaced_png(frames_list)
 open(OUT_PROD_SCALE, "wb").write(prod_scale_png)
+
+# Self-test exact round-trip decoding using libminui's y % frames / y // frames layout!
+decoded_frames = decode_minui_interlaced_png(OUT_PROD_SCALE)
+assert len(decoded_frames) == TOTAL_FRAMES
+for i in range(TOTAL_FRAMES):
+    assert decoded_frames[i].tobytes() == frames_list[i].tobytes(), f"Interlace round-trip mismatch on frame {i}"
+print(f"  Verified round-trip libminui row-interlacing on all {TOTAL_FRAMES} frames!")
+
+# Also generate clean row-interlaced fallback /system/etc/res/images/charger/ assets (6 frames)
+sys_fallback_frames = [
+    render_warp_ring_frame(0.16, 0.0, low_mode=True),
+    render_warp_ring_frame(0.32, 0.2, low_mode=False),
+    render_warp_ring_frame(0.50, 0.4, low_mode=False),
+    render_warp_ring_frame(0.68, 0.6, low_mode=False),
+    render_warp_ring_frame(0.86, 0.8, low_mode=False),
+    render_warp_ring_frame(1.00, 0.0, full_mode=True),
+]
+open(OUT_SYS_SCALE, "wb").write(encode_minui_interlaced_png(sys_fallback_frames))
+assert len(decode_minui_interlaced_png(OUT_SYS_SCALE)) == 6
 
 fail_fr = render_warp_fail_frame()
 fail_fr.save(OUT_PROD_FAIL, format="PNG", optimize=True)
+fail_fr.save(OUT_SYS_FAIL, format="PNG", optimize=True)
 
 open(OUT_PROD_ANIM_TXT, "w", encoding="ascii", newline="\n").write("\n".join(anim_lines) + "\n")
-print(f"  Built prod_battery_scale.png ({len(prod_scale_png)} bytes, {TOTAL_FRAMES} RGB frames) & animation.txt")
+print(f"  Built prod_battery_scale.png ({len(prod_scale_png)} bytes, {TOTAL_FRAMES} row-interlaced RGB frames) & animation.txt")
 
 # Build minui 2-row 96-glyph ASCII font PNG (width = 96 * char_w, height = 2 * char_h, 8-bit grayscale L)
 print("2. Building crisp modern geometric minui font_percent.png (96 cols x 2 rows)...")
