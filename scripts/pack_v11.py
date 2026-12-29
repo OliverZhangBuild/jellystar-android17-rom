@@ -62,7 +62,7 @@ for ext_path, loc_path in bp_specs:
     subprocess.check_call([DEBUGFS, "-R", f"dump {ext_path} {loc_path}", V10_IMG], stderr=subprocess.DEVNULL)
     txt = open(loc_path, "r", encoding="utf-8").read()
     assert "1793547706" in txt, f"Missing 1793547706 in {ext_path}"
-    new_txt = txt.replace("1793547706", "1793547708")
+    new_txt = txt.replace("1793547706", "1793547709")
     if ext_path == "system/build.prop":
         assert "dalvik.vm.usap_pool_enabled=false" in new_txt
         assert "persist.traced.enable=1" in new_txt
@@ -90,6 +90,9 @@ for d in mkdir_dirs:
     cmds.append(f"ea_set -f {selinux_file} {d} security.selinux")
 
 inject_specs = [
+    (os.path.join(PATCH_DIR, "Launcher3QuickStep.apk"), "system/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk", "0100644"),
+    (os.path.join(PATCH_DIR, "NavigationBarMode3ButtonOverlay.apk"), "system/product/overlay/NavigationBarMode3Button/NavigationBarMode3ButtonOverlay.apk", "0100644"),
+    (os.path.join(PATCH_DIR, "NavigationBarModeGesturalOverlay.apk"), "system/product/overlay/NavigationBarModeGestural/NavigationBarModeGesturalOverlay.apk", "0100644"),
     (os.path.join(PATCH_DIR, "charger.rc"), "system/etc/init/charger.rc", "0100644"),
     (os.path.join(PATCH_DIR, "jellystar-perf.rc"), "system/system_ext/etc/init/jellystar-perf.rc", "0100644"),
     (os.path.join(PATCH_DIR, "animation.txt"), "system/product/etc/res/values/charger/animation.txt", "0100644"),

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.android.internal.systemui.navbar.gestural"
+    android:versionCode="2"
+    android:versionName="1.1">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="37" />
+    <overlay
+        android:targetPackage="android"
+        android:resourcesMap="@xml/overlays"
+        android:category="com.android.internal.navigation_bar_mode"
+        android:priority="1" />
+    <application
+        android:label="@string/navigation_bar_mode_title"
+        android:hasCode="false" />
+</manifest>

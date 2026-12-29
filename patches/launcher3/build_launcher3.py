@@ -292,6 +292,16 @@ struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 1, 0, 0, isz)
 struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *set_disallow_insns)
 print("Patched RecentsView.setDisallowScrollToClearAll -> always true")
 
+# B6. TaskbarStashController.getContentHeightToReportToApps()I -> return 0
+# Removes bottom navigationBars inset (36px) reported to apps (AntennaPod, Neriplayer, etc.)
+# while keeping mandatorySystemGestures (32dp/48px) and back gestures (30dp/45px) 100% intact!
+coff = dp.code_offs["Lcom/android/launcher3/taskbar/TaskbarStashController;->getContentHeightToReportToApps()I"]
+regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp.dex, coff)
+assert tries == 0 and isz >= 2
+struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 0, 0, 0, isz)
+struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *([0x0012, 0x000F] + [0x0000] * (isz - 2)))
+print("Patched TaskbarStashController.getContentHeightToReportToApps -> return 0 (zero bottom inset)")
+
 patched_dex2 = dp.finalize()
 
 with tempfile.TemporaryDirectory() as td:

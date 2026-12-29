@@ -75,9 +75,9 @@ with open(os.path.join(WORK, "res/values/values.xml"), "w") as f:
     <dimen name="config_backGestureInset">30dp</dimen>
     <dimen name="navigation_bar_frame_height">48dp</dimen>
     <dimen name="navigation_bar_gesture_height">32dp</dimen>
-    <dimen name="navigation_bar_height">24dp</dimen>
-    <dimen name="navigation_bar_height_landscape">24dp</dimen>
-    <dimen name="navigation_bar_width">24dp</dimen>
+    <dimen name="navigation_bar_height">0dp</dimen>
+    <dimen name="navigation_bar_height_landscape">0dp</dimen>
+    <dimen name="navigation_bar_width">0dp</dimen>
     <integer name="config_navBarInteractionMode">2</integer>
     <integer name="config_navBarOpacityMode">2</integer>
     <string name="navigation_bar_mode_title" translatable="false">3 Button Navigation Bar</string>
