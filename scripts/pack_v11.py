@@ -10,10 +10,10 @@ import os
 import shutil
 import subprocess
 
-V10_IMG = os.environ.get("WORK_DIR", ".") + "/build/jellystar_a17_patched_v10.img"
-V11_IMG = os.environ.get("WORK_DIR", ".") + "/build/jellystar_a17_patched_v11.img"
-V11_SIMG = os.environ.get("WORK_DIR", ".") + "/build/jellystar_a17_patched_v11.simg"
-PATCH_DIR = os.environ.get("WORK_DIR", ".") + "/build/patched_files"
+V10_IMG = "/home/oz/jellystar_work/build/jellystar_a17_patched_v10.img"
+V11_IMG = "/home/oz/jellystar_work/build/jellystar_a17_patched_v11.img"
+V11_SIMG = "/home/oz/jellystar_work/build/jellystar_a17_patched_v11.simg"
+PATCH_DIR = "/home/oz/jellystar_work/build/patched_files"
 DEBUGFS = "/usr/sbin/debugfs"
 E2FSCK = "/usr/sbin/e2fsck"
 IMG2SIMG = "/usr/bin/img2simg"
@@ -60,7 +60,7 @@ for ext_path, loc_path in bp_specs:
     subprocess.check_call([DEBUGFS, "-R", f"dump {ext_path} {loc_path}", V10_IMG], stderr=subprocess.DEVNULL)
     txt = open(loc_path, "r", encoding="utf-8").read()
     assert "1793547706" in txt, f"Missing 1793547706 in {ext_path}"
-    new_txt = txt.replace("1793547706", "1793547712")
+    new_txt = txt.replace("1793547706", "1793547713")
     if ext_path == "system/build.prop":
         assert "dalvik.vm.usap_pool_enabled=false" in new_txt
         assert "persist.traced.enable=1" in new_txt
