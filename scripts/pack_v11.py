@@ -46,7 +46,7 @@ ro.lmk.thrashing_limit_decay=50
 ro.lmk.swap_free_low_percentage=15
 ro.lmk.downgrade_pressure=70
 ro.surface_flinger.use_content_detection_for_refresh_rate=false
-debug.sf.enable_layer_caching=1
+debug.sf.enable_layer_caching=0
 debug.sf.enable_transaction_tracing=0
 debug.sf.layer_history_trace=0
 """
@@ -60,11 +60,9 @@ for ext_path, loc_path in bp_specs:
     subprocess.check_call([DEBUGFS, "-R", f"dump {ext_path} {loc_path}", V10_IMG], stderr=subprocess.DEVNULL)
     txt = open(loc_path, "r", encoding="utf-8").read()
     assert "1793547706" in txt, f"Missing 1793547706 in {ext_path}"
-    new_txt = txt.replace("1793547706", "1793547713")
+    new_txt = txt.replace("1793547706", "1793547714")
     if ext_path == "system/build.prop":
-        assert "dalvik.vm.usap_pool_enabled=false" in new_txt
         assert "persist.traced.enable=1" in new_txt
-        new_txt = new_txt.replace("dalvik.vm.usap_pool_enabled=false", "dalvik.vm.usap_pool_enabled=true")
         new_txt = new_txt.replace("persist.traced.enable=1", "persist.traced.enable=0")
         if "Jelly Star V11" not in new_txt:
             new_txt = new_txt.rstrip() + "\n" + V11_SYS_TUNING
