@@ -68,7 +68,7 @@ public final class XiaoyuzhouRssServer {
     private static final Pattern YT_PLAYLIST_ID_RE = Pattern.compile(
         "(?:[?&]list=|/yt/)((?:PL|UU|FL|OLAK5uy_)[A-Za-z0-9_-]{10,48})");
     private static final Pattern YT_HANDLE_RE = Pattern.compile(
-        "(?:youtube\\.com/|/yt/)(@[A-Za-z0-9_.-]{2,40})");
+        "(?:youtube\\.com/|/yt/)(@[^/?&#\\s]{2,60})");
     private static final Pattern YT_VIDEO_ID_RE = Pattern.compile(
         "(?:youtu\\.be/|youtube\\.com/(?:watch\\?v=|live/|shorts/)|/yt/audio/)([A-Za-z0-9_-]{11})");
     private static final Pattern YT_EXT_CHANNEL_HTML_RE = Pattern.compile(
@@ -875,13 +875,22 @@ public final class XiaoyuzhouRssServer {
             }
             boolean hasYtCh = mYtCh.find();
             boolean hasYtHandle = !hasYtCh && mYtHandle.find();
-            if (hasYtCh || hasYtHandle || (q.startsWith("@") && q.length() > 2)) {
-                String target = hasYtCh ? mYtCh.group(1) : (hasYtHandle ? mYtHandle.group(1) : q);
-                String uc = resolveYoutubeChannelOrPlaylistTarget(target);
+            Matcher mYtVid = YT_VIDEO_ID_RE.matcher(q);
+            boolean hasYtVid = !hasYtCh && !hasYtHandle && mYtVid.find();
+            if (hasYtCh || hasYtHandle || hasYtVid || (q.startsWith("@") && q.length() > 1)) {
+                String uc;
+                String label;
+                if (hasYtVid) {
+                    label = mYtVid.group(1);
+                    uc = fetchYoutubeChannelIdFromUrl("https://www.youtube.com/watch?v=" + label);
+                } else {
+                    label = hasYtCh ? mYtCh.group(1) : (hasYtHandle ? urlDecode(mYtHandle.group(1)) : q);
+                    uc = resolveYoutubeChannelOrPlaylistTarget(label);
+                }
                 if (uc != null) {
                     JSONObject o = new JSONObject();
-                    o.put("title", YT_NEGANCHOR_CID.equals(uc) ? YT_NEGANCHOR_TITLE : ("YouTube 频道 " + target));
-                    o.put("author", YT_NEGANCHOR_CID.equals(uc) ? YT_NEGANCHOR_AUTHOR : target);
+                    o.put("title", YT_NEGANCHOR_CID.equals(uc) ? YT_NEGANCHOR_TITLE : ("YouTube 频道 " + label));
+                    o.put("author", YT_NEGANCHOR_CID.equals(uc) ? YT_NEGANCHOR_AUTHOR : uc);
                     o.put("artwork", "");
                     o.put("count", 0);
                     o.put("source", "YouTube 纯音频桥接");
@@ -1068,13 +1077,14 @@ public final class XiaoyuzhouRssServer {
         if (target.startsWith("PL") || target.startsWith("UU") || target.startsWith("FL") || target.startsWith("OLAK5uy_")) {
             return target;
         }
-        String handle = target.startsWith("@") ? target : ("@" + target);
+        String handle = urlDecode(target.startsWith("@") ? target : ("@" + target)).trim();
         String cacheKey = "ythandle:" + handle.toLowerCase(Locale.ROOT);
         String cached = QUERY_TO_CID.get(cacheKey);
         if (cached != null && cached.startsWith("UC") && cached.length() == 24) {
             return cached;
         }
-        String uc = fetchYoutubeChannelIdFromUrl("https://www.youtube.com/" + handle);
+        String encodedHandle = "@" + urlEncode(handle.substring(1));
+        String uc = fetchYoutubeChannelIdFromUrl("https://www.youtube.com/" + encodedHandle);
         if (uc != null) {
             QUERY_TO_CID.put(cacheKey, uc);
             saveQueryCache();
