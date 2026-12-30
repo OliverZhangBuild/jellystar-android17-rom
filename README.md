@@ -19,6 +19,7 @@
 ### 1. Hardware Integration / 真机硬件全适配
 - **Transparent Back LED Belt + Flashlight (`apps/JellyStarLights`)**: Native RGB/warm/cool/green/blue LED belt control + clean standalone Flashlight app & Quick Settings tiles.
 - **Programmable Side Button (`apps/ledbeltd` + `system/keylayout/unihertz-mtk-kpd.kl`)**: Single-click, double-click, and long-press mapping to **any installed app** or in-app shortcut/action (AI assistant, voice input, payment scanner, etc.) without stray camera events.
+- **Built-in Localhost Xiaoyuzhou Podcast RSS Bridge (`apps/ledbeltd/XiaoyuzhouRssServer` on `127.0.0.1:8787`)**: Unlocks Chinese podcasts whose `feed.xyzfm.space` feeds are blocked by Tengine IP/UA ACLs — merges up to 200 historical episodes from Apple Podcasts CN with live real-time episodes & full untruncated Shownotes from Xiaoyuzhou web (`__NEXT_DATA__`), plus a 3.0-inch dark-mode search & 1-tap AntennaPod subscribe page at `http://127.0.0.1:8787/` (zero modification to official AntennaPod, 0 extra background processes).
 - **Unified Capacitive 3-Button + Full Gesture Navigation (`overlays/NavigationBarMode3ButtonOverlay` + `overlays/JellyStarCarrierOverlay`)**:
   - Physical capacitive Back / Home / Recents buttons always work with crisp 30ms haptic feedback **simultaneously** alongside full screen edge-swipe gestures.
   - Completely eliminates the bottom white gesture pill bar and virtual on-screen navigation buttons (`🔺⚪⬛`) to maximize the 3.0-inch display.

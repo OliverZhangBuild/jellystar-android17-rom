@@ -971,6 +971,7 @@ public final class LedBeltDaemon {
         loadKeyConfig();
         initSideKeyWatchers();
         ensureMakoAndHeadlessQuickstep();
+        XiaoyuzhouRssServer.startAsync();
 
         InetAddress lo = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
         try (DatagramSocket ds = new DatagramSocket(null)) {
