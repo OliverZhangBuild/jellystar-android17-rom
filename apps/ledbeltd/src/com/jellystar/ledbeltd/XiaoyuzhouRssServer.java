@@ -131,13 +131,23 @@ public final class XiaoyuzhouRssServer {
         loadQueryCache();
         ExecutorService pool = Executors.newFixedThreadPool(4);
         InetAddress lo = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
-        try (ServerSocket ss = new ServerSocket()) {
-            ss.setReuseAddress(true);
-            ss.bind(new InetSocketAddress(lo, HTTP_PORT), 32);
-            System.out.println("xyzrssd: listening on " + BASE_URL);
-            while (true) {
-                final Socket client = ss.accept();
-                pool.execute(() -> handleClient(client));
+        while (true) {
+            try (ServerSocket ss = new ServerSocket()) {
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(lo, HTTP_PORT), 32);
+                System.out.println("xyzrssd: listening on " + BASE_URL);
+                while (true) {
+                    try {
+                        final Socket client = ss.accept();
+                        pool.execute(() -> handleClient(client));
+                    } catch (IOException acceptErr) {
+                        System.err.println("xyzrssd: accept err: " + acceptErr.getMessage());
+                        if (ss.isClosed()) break;
+                    }
+                }
+            } catch (Throwable bindErr) {
+                System.err.println("xyzrssd: bind/loop err: " + bindErr.getMessage());
+                Thread.sleep(2000);
             }
         }
     }

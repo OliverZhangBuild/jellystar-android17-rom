@@ -2,4 +2,5 @@ service jellystar_ledbeltd /system/system_ext/bin/ledbeltd
     class late_start
     user root
     group root inet input
+    setenv ANDROID_NO_USE_FWMARK_CLIENT 1
     seclabel u:r:init_gsi:s0
