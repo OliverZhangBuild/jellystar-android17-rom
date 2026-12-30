@@ -952,6 +952,24 @@ public final class XiaoyuzhouRssServer {
                     items.put(o);
                 }
             }
+
+            // Also append top matching YouTube channels for general keyword queries!
+            if (mApple == null || !mApple.reset().find()) {
+                JSONArray ytChs = searchYoutubeChannels(q, 4);
+                for (int i = 0; i < ytChs.length(); i++) {
+                    JSONObject yc = ytChs.getJSONObject(i);
+                    String ycid = yc.optString("channelId", "");
+                    JSONObject o = new JSONObject();
+                    o.put("title", yc.optString("title", ycid));
+                    String aut = (yc.optString("handle", "") + " " + yc.optString("subCount", "")).trim();
+                    o.put("author", aut);
+                    o.put("artwork", yc.optString("avatar", ""));
+                    o.put("count", 0);
+                    o.put("source", "YouTube 频道纯音频");
+                    o.put("rssUrl", BASE_URL + "/yt/" + ycid);
+                    items.put(o);
+                }
+            }
             return new JSONObject().put("items", items).toString();
         } catch (Exception e) {
             try {
@@ -1077,7 +1095,26 @@ public final class XiaoyuzhouRssServer {
         if (target.startsWith("PL") || target.startsWith("UU") || target.startsWith("FL") || target.startsWith("OLAK5uy_")) {
             return target;
         }
-        String handle = urlDecode(target.startsWith("@") ? target : ("@" + target)).trim();
+        String decoded = urlDecode(target).trim();
+        // If user did NOT explicitly pass @handle, search YouTube channels by keyword first to avoid 3-sub @name squatters!
+        if (!decoded.startsWith("@")) {
+            String searchCacheKey = "ytsearch:" + decoded.toLowerCase(Locale.ROOT);
+            String cachedSearch = QUERY_TO_CID.get(searchCacheKey);
+            if (cachedSearch != null && cachedSearch.startsWith("UC") && cachedSearch.length() == 24) {
+                return cachedSearch;
+            }
+            JSONArray found = searchYoutubeChannels(decoded, 3);
+            JSONObject topObj = found.optJSONObject(0);
+            if (topObj != null) {
+                String topUc = topObj.optString("channelId", "");
+                if (topUc.startsWith("UC") && topUc.length() == 24) {
+                    QUERY_TO_CID.put(searchCacheKey, topUc);
+                    saveQueryCache();
+                    return topUc;
+                }
+            }
+        }
+        String handle = decoded.startsWith("@") ? decoded : ("@" + decoded);
         String cacheKey = "ythandle:" + handle.toLowerCase(Locale.ROOT);
         String cached = QUERY_TO_CID.get(cacheKey);
         if (cached != null && cached.startsWith("UC") && cached.length() == 24) {
@@ -1085,11 +1122,95 @@ public final class XiaoyuzhouRssServer {
         }
         String encodedHandle = "@" + urlEncode(handle.substring(1));
         String uc = fetchYoutubeChannelIdFromUrl("https://www.youtube.com/" + encodedHandle);
+        if (uc == null) {
+            JSONArray found = searchYoutubeChannels(handle.substring(1), 3);
+            JSONObject topObj = found.optJSONObject(0);
+            if (topObj != null) {
+                uc = topObj.optString("channelId", null);
+            }
+        }
         if (uc != null) {
             QUERY_TO_CID.put(cacheKey, uc);
             saveQueryCache();
         }
         return uc;
+    }
+
+    private static JSONArray searchYoutubeChannels(String keyword, int maxItems) {
+        JSONArray out = new JSONArray();
+        if (keyword == null || keyword.trim().isEmpty()) return out;
+        try {
+            JSONObject req = new JSONObject();
+            req.put("query", keyword.trim());
+            req.put("params", "EgIQAg=="); // Filter: Channels
+            req.put("context", new JSONObject().put("client", new JSONObject()
+                .put("clientName", "WEB")
+                .put("clientVersion", "2.20260708.00.00")
+                .put("hl", "zh-TW")));
+            String resp = httpPostJson(
+                "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+                req.toString(),
+                BROWSER_UA,
+                null,
+                null,
+                12000);
+            JSONObject root = new JSONObject(resp);
+            List<JSONObject> renderers = new ArrayList<>();
+            collectChannelRenderers(root, renderers);
+            for (JSONObject cr : renderers) {
+                if (out.length() >= maxItems) break;
+                String cid = cr.optString("channelId", "");
+                if (!cid.startsWith("UC") || cid.length() != 24) continue;
+                String title = extractRunsText(cr.optJSONObject("title"));
+                String handle = extractRunsText(cr.optJSONObject("subscriberCountText"));
+                String subCount = extractRunsText(cr.optJSONObject("videoCountText"));
+                String avatar = "";
+                JSONObject thumbObj = cr.optJSONObject("thumbnail");
+                JSONArray thumbs = (thumbObj != null) ? thumbObj.optJSONArray("thumbnails") : null;
+                if (thumbs != null && thumbs.length() > 0) {
+                    avatar = thumbs.getJSONObject(thumbs.length() - 1).optString("url", "");
+                    if (avatar.startsWith("//")) avatar = "https:" + avatar;
+                }
+                JSONObject item = new JSONObject();
+                item.put("channelId", cid);
+                item.put("title", title.isEmpty() ? cid : title);
+                item.put("handle", handle);
+                item.put("subCount", subCount);
+                item.put("avatar", avatar);
+                out.put(item);
+            }
+        } catch (Exception e) {
+            System.err.println("xyzrssd: searchYoutubeChannels err: " + e.getMessage());
+        }
+        return out;
+    }
+
+    private static void collectChannelRenderers(Object node, List<JSONObject> out) {
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has("channelRenderer")) {
+                JSONObject cr = obj.optJSONObject("channelRenderer");
+                if (cr != null) out.add(cr);
+                return;
+            }
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    Object child = obj.opt(names.optString(i, ""));
+                    if (child instanceof JSONObject || child instanceof JSONArray) {
+                        collectChannelRenderers(child, out);
+                    }
+                }
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                Object child = arr.opt(i);
+                if (child instanceof JSONObject || child instanceof JSONArray) {
+                    collectChannelRenderers(child, out);
+                }
+            }
+        }
     }
 
     private static String fetchYoutubeChannelIdFromUrl(String url) {
@@ -1105,6 +1226,12 @@ public final class XiaoyuzhouRssServer {
 
     private static byte[] getOrBuildYoutubeFeed(String rawTarget, String selfUrl, String customTitle,
                                                 boolean epOnly, boolean includeShorts, boolean forceRefresh) throws Exception {
+        return getOrBuildYoutubeFeedInner(rawTarget, selfUrl, customTitle, epOnly, includeShorts, forceRefresh, true);
+    }
+
+    private static byte[] getOrBuildYoutubeFeedInner(String rawTarget, String selfUrl, String customTitle,
+                                                     boolean epOnly, boolean includeShorts,
+                                                     boolean forceRefresh, boolean allowSearchFallback) throws Exception {
         String resolved = resolveYoutubeChannelOrPlaylistTarget(rawTarget);
         if (resolved == null) return null;
 
@@ -1295,7 +1422,25 @@ public final class XiaoyuzhouRssServer {
         if (ch.imageUrl.isEmpty() && !ch.episodes.isEmpty()) {
             ch.imageUrl = ch.episodes.values().iterator().next().imageUrl;
         }
-        if (ch.episodes.isEmpty()) return null;
+        if (ch.episodes.isEmpty()) {
+            // If an @handle squatter channel had 0 long-form videos (e.g. @李天豪 3-sub squatter vs real @Tenhao1978),
+            // automatically search YouTube channels by the channel title / rawTarget and retry once!
+            if (allowSearchFallback) {
+                String fallbackKw = !cleanAuthor.isEmpty() ? cleanAuthor : urlDecode(rawTarget).replaceFirst("^@", "").trim();
+                if (!fallbackKw.isEmpty()) {
+                    JSONArray alts = searchYoutubeChannels(fallbackKw, 4);
+                    for (int i = 0; i < alts.length(); i++) {
+                        String altCid = alts.getJSONObject(i).optString("channelId", "");
+                        if (!altCid.isEmpty() && !altCid.equals(resolved)) {
+                            byte[] fbXml = getOrBuildYoutubeFeedInner(
+                                altCid, selfUrl, customTitle, epOnly, includeShorts, forceRefresh, false);
+                            if (fbXml != null) return fbXml;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
 
         byte[] xml = renderRssXml(ch).getBytes(StandardCharsets.UTF_8);
         FEED_CACHE.put(cacheKey, new CachedFeed(xml));
