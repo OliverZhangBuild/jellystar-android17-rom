@@ -213,11 +213,13 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     android_jar = sdk_root / "platforms/android-34/android.jar"
     d8_bin = sdk_root / "build-tools/36.0.0/d8"
     javac_bin = shutil.which("javac") or "/usr/lib/jvm/java-27-openjdk/bin/javac"
-    patch_dir = work_dir / "build/patched_files"
-    patch_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir = work_dir / "build/v12_staging"
+    fallback_dir = work_dir / "build/patched_files"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    fallback_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Compile ledbeltd.jar (LedBeltDaemon + XiaoyuzhouRssServer v1.4)
-    print("[1/3] Compiling ledbeltd.jar from repo sources...")
+    # 1. Compile ledbeltd.jar (LedBeltDaemon + XiaoyuzhouRssServer v1.7)
+    print("[1/4] Compiling V12.6 ledbeltd.jar from repo sources...")
     led_out = work_dir / "ledbeltd_src/out"
     if led_out.exists():
         shutil.rmtree(led_out)
@@ -231,25 +233,60 @@ def cmd_rebuild(args: argparse.Namespace) -> int:
     class_files = sorted(str(p) for p in (led_out / "com/jellystar/ledbeltd").glob("*.class"))
     subprocess.check_call([
         str(d8_bin), "--lib", str(android_jar),
-        "--output", str(patch_dir / "ledbeltd.jar"), *class_files
+        "--output", str(staging_dir / "ledbeltd.jar"), *class_files
     ])
 
-    # 2. Rebuild JellyStarFrameworkOverlay & JellyStarCarrierOverlay if scripts exist
-    print("[2/3] Ensuring overlays and init scripts are synced...")
+    # 2. Rebuild all 5 V12 RRO overlays into v12_staging when keystore is present
+    print("[2/4] Rebuilding V12 overlays...")
     env = os.environ.copy()
     env["WORK_DIR"] = str(work_dir)
-    for ov_script in ["build_framework_overlay.py", "build_carrier_overlay.py"]:
-        sp = REPO_ROOT / "scripts" / ov_script
-        if sp.exists() and (work_dir / "lights_app/jellystar_lights.jks").exists():
-            subprocess.check_call([sys.executable, str(sp)], env=env)
+    if (work_dir / "lights_app/jellystar_lights.jks").exists():
+        for ov_script in [
+            "build_framework_overlay.py",
+            "build_carrier_overlay.py",
+            "build_settings_overlay.py",
+            "build_threebutton_overlay.py",
+            "build_gestural_overlay.py",
+        ]:
+            sp = REPO_ROOT / "scripts" / ov_script
+            if sp.exists():
+                subprocess.check_call([
+                    sys.executable, str(sp), "--out-dir", str(staging_dir)
+                ], env=env)
+        l3_script = REPO_ROOT / "patches/launcher3/build_launcher3.py"
+        if l3_script.exists() and (work_dir / "pulled/Launcher3QuickStep.apk").exists():
+            subprocess.check_call([
+                sys.executable, str(l3_script), "--out-dir", str(staging_dir)
+            ], env=env)
 
-    # 3. Pack V11 system image onto the specified base GSI
-    print("[3/3] Packing V11 system image...")
+    # 3. Sync init/keylayout configs and rebuild Jelly Bean bootanimation + charger assets if needed
+    print("[3/4] Syncing init/keylayout configs and V12 boot/charger assets...")
+    sync_pairs = [
+        (REPO_ROOT / "system/init/jellystar-perf.rc", staging_dir / "jellystar-perf.rc"),
+        (REPO_ROOT / "system/init/charger.rc", staging_dir / "charger.rc"),
+        (REPO_ROOT / "system/init/jellystar-ledbeltd.rc", staging_dir / "jellystar-ledbeltd.rc"),
+        (REPO_ROOT / "system/keylayout/unihertz-mtk-kpd.kl", staging_dir / "unihertz-mtk-kpd.kl"),
+        (REPO_ROOT / "system/keylayout/unihertz-mtk-tpd.kl", staging_dir / "unihertz-mtk-tpd.kl"),
+        (REPO_ROOT / "system/keylayout/cap_touch.kl", staging_dir / "cap_touch.kl"),
+    ]
+    for src, dst in sync_pairs:
+        if src.exists():
+            shutil.copy2(src, dst)
+
+    boot_gen = REPO_ROOT / "scripts/build_v12_boot_charger.py"
+    if boot_gen.exists() and not (staging_dir / "boot_charger_spec.json").exists():
+        subprocess.check_call([sys.executable, str(boot_gen), "--staging-dir", str(staging_dir)], env=env)
+
+    # 4. Pack V12 system image onto the specified base GSI
+    print("[4/4] Packing V12 system image...")
     pack_cmd = [
-        sys.executable, str(REPO_ROOT / "scripts/pack_v11.py"),
+        sys.executable, str(REPO_ROOT / "scripts/pack_v12.py"),
         "--base", str(Path(args.base).resolve()),
-        "--patch-dir", str(patch_dir),
+        "--staging-dir", str(staging_dir),
+        "--fallback-patch-dir", str(fallback_dir),
         "--out-dir", str(work_dir / "build"),
+        "--allow-staging-fallback",
+        "--allow-missing-remove",
     ]
     if args.incremental:
         pack_cmd.extend(["--incremental", args.incremental])

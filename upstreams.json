@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "rom": {
-    "name": "Unihertz Jelly Star Android 17 Custom Optimized GSI (V11)",
+    "name": "Unihertz Jelly Star Android 17 Custom Optimized GSI (V12.12)",
     "repo": "OliverZhangBuild/jellystar-android17-rom",
     "base_build_id": "CP2A.260605.016",
-    "incremental": "1793547718",
+    "incremental": "1793547812",
     "device": "Unihertz Jelly Star (MT6789 / Helio G99 / 480x854 / 8GB / 256GB UFS 2.2 / 2000mAh)"
   },
   "upstreams": [
@@ -20,11 +20,13 @@
       "pinned_version": "CP2A.260605.016",
       "pinned_commit": "",
       "local_customizations": [
-        "scripts/pack_v11.py",
+        "scripts/pack_v12.py",
+        "scripts/build_v12_boot_charger.py",
         "patches/services/patch_services.py",
         "patches/launcher3/build_launcher3.py",
         "system/init/charger.rc",
         "system/init/jellystar-perf.rc",
+        "system/charger/animation.txt",
         "overlays/JellyStarCarrierOverlay",
         "overlays/JellyStarFrameworkOverlay",
         "overlays/JellyStarSettingsOverlay",
@@ -47,7 +49,10 @@
       "pinned_commit": "",
       "local_customizations": [
         "system/init/jellystar-ledbeltd.rc",
-        "system/keylayout/unihertz-mtk-kpd.kl"
+        "system/keylayout/unihertz-mtk-kpd.kl",
+        "system/keylayout/unihertz-mtk-tpd.kl",
+        "system/keylayout/cap_touch.kl",
+        "apps/JellyStarLights"
       ],
       "tracked_issues_prs": []
     },
@@ -109,7 +114,8 @@
       "pinned_date": "2026-12-28T02:37:31Z",
       "asset_regex": ".*arm64.*\\.apk$",
       "local_customizations": [
-        "scripts/flash_v11.sh"
+        "scripts/flash_v12.sh",
+        "scripts/update_rom.sh"
       ],
       "known_android17_mitigation": "am compat disable DEFAULT_RESCIND_BAL_PRIVILEGES_FROM_PENDING_INTENT_CREATOR dev.bikram.obtainx (ChangeId 296478951: android_package_installer PendingIntent lacks MODE_BACKGROUND_ACTIVITY_START_ALLOWED under targetSdk 36)",
       "tracked_issues_prs": []

@@ -1,11 +1,15 @@
 package com.jellystar.lights;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.service.quicksettings.TileService;
 import android.util.Log;
 
@@ -17,6 +21,8 @@ import java.util.concurrent.TimeUnit;
 
 public final class TorchManager {
     private static final String TAG = "JellyStarLights";
+    private static final long TORCH_AUTO_OFF_MS = 10L * 60L * 1000L; // 10-min pocket safety guard
+    private static final int TORCH_AUTO_OFF_REQ = 1001;
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final CopyOnWriteArraySet<Listener> LISTENERS = new CopyOnWriteArraySet<>();
@@ -81,6 +87,7 @@ public final class TorchManager {
                             torchOn = enabled;
                             torchAvailable = true;
                             Prefs.setTorchOn(app, enabled);
+                            updateAutoOffAlarm(app, enabled);
                             notifyAllListeners(app);
                         }
                     }
@@ -91,6 +98,7 @@ public final class TorchManager {
                             torchOn = false;
                             torchAvailable = false;
                             Prefs.setTorchOn(app, false);
+                            updateAutoOffAlarm(app, false);
                             notifyAllListeners(app);
                         }
                     }
@@ -114,6 +122,7 @@ public final class TorchManager {
                     torchOn = enable;
                     torchAvailable = true;
                     Prefs.setTorchOn(app, enable);
+                    updateAutoOffAlarm(app, enable);
                     notifyAllListeners(app);
                 }
             } catch (Exception e) {
@@ -127,6 +136,28 @@ public final class TorchManager {
     public static void toggleAsync(Context ctx, Runnable done) {
         ensureInit(ctx);
         setTorchAsync(ctx, !torchOn, done);
+    }
+
+    private static void updateAutoOffAlarm(Context app, boolean enable) {
+        try {
+            AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent intent = new Intent(ToggleReceiver.ACTION_TORCH_OFF)
+                .setComponent(new ComponentName(app, ToggleReceiver.class));
+            PendingIntent pi = PendingIntent.getBroadcast(
+                app, TORCH_AUTO_OFF_REQ, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            if (enable) {
+                am.setAndAllowWhileIdle(
+                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                    SystemClock.elapsedRealtime() + TORCH_AUTO_OFF_MS,
+                    pi);
+            } else {
+                am.cancel(pi);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "torch auto-off alarm err: " + e.getMessage());
+        }
     }
 
     private static void notifyAllListeners(Context app) {

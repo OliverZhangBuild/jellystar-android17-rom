@@ -1,0 +1,5 @@
+# Keylayout for Unihertz devices with capacitive keys
+# Capacitive navigation (VIRTUAL stripped so LedBeltDaemon owns haptics; no WAKE flag)
+key 172   HOME
+key 580   APP_SWITCH
+key 158   BACK

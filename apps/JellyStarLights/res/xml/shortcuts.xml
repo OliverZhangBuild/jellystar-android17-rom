@@ -22,4 +22,15 @@
             android:targetPackage="com.jellystar.lights"
             android:targetClass="com.jellystar.lights.ToggleTorchActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="toggle_nfc"
+        android:enabled="true"
+        android:icon="@drawable/ic_nfc_badge"
+        android:shortcutShortLabel="@string/shortcut_nfc_short"
+        android:shortcutLongLabel="@string/shortcut_nfc">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jellystar.lights"
+            android:targetClass="com.jellystar.lights.ToggleNfcActivity" />
+    </shortcut>
 </shortcuts>

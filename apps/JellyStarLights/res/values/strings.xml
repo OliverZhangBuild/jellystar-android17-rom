@@ -3,8 +3,15 @@
     <string name="app_name">灯效与侧键</string>
     <string name="tile_torch">手电筒</string>
     <string name="tile_ledbelt">背部灯带</string>
+    <string name="tile_nfc">NFC 门禁/支付</string>
+    <string name="tile_usb">USB 模式</string>
+    <string name="tile_ednovas">Ednovas</string>
     <string name="shortcut_ledbelt">开关背部灯带</string>
     <string name="shortcut_ledbelt_short">灯带开关</string>
     <string name="shortcut_torch">开关手电筒</string>
     <string name="shortcut_torch_short">手电开关</string>
+    <string name="shortcut_nfc">开关 NFC</string>
+    <string name="shortcut_nfc_short">NFC 开关</string>
+    <string name="hce_service_desc">Jelly Star 门禁卡 / ISO-DEP 模拟服务</string>
+    <string name="hce_aid_group_desc">门禁与 NDEF 标签模拟</string>
 </resources>

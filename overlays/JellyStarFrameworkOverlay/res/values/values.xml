@@ -1,4 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- V11: Permanently hide QS footer build number while keeping Developer Options & ADB enabled -->
     <string name="bugreport_status" translatable="false"></string>
+
+    <!-- V12: Razor-snappy 60Hz transition & animation timing (Compose/Lottie safe) -->
+    <integer name="config_activityDefaultDur">150</integer>
+    <integer name="config_activityShortDur">100</integer>
+    <integer name="config_shortAnimTime">130</integer>
+    <integer name="config_mediumAnimTime">220</integer>
+    <integer name="config_longAnimTime">280</integer>
+    <integer name="config_tooltipAnimTime">100</integer>
+
+    <!-- V12: 2000mAh battery & instant screen-on wake (screen-off fingerprint & side-key) -->
+    <bool name="config_animateScreenLights">false</bool>
+    <bool name="config_skipScreenOnBrightnessRamp">true</bool>
+    <bool name="config_enableAutoPowerModes">true</bool>
+    <integer name="device_idle_light_after_inactive_to_ms">60000</integer>
+    <integer name="device_idle_quick_doze_delay_to_ms">30000</integer>
+
+    <!-- V12: 3.0-inch (480x854) dialog, toast & notification compactness (status_bar_height untouched) -->
+    <dimen name="toast_y_offset">24dp</dimen>
+    <dimen name="dialog_padding_material">16dp</dimen>
+    <dimen name="dialog_padding_top_material">14dp</dimen>
+    <dimen name="select_dialog_padding_start_material">16dp</dimen>
+    <dimen name="alert_dialog_title_height">52dp</dimen>
+    <dimen name="alert_dialog_button_bar_height">42dp</dimen>
+    <dimen name="notification_min_height">72dp</dimen>
+    <dimen name="notification_2025_min_height">64dp</dimen>
+    <dimen name="notification_2025_margin">12dp</dimen>
+
+    <!-- V12.6: Mali-G57 MC2 GPU efficiency (disable letterbox wallpaper blur) -->
+    <dimen name="config_letterboxBackgroundWallpaperBlurRadius">0dp</dimen>
 </resources>

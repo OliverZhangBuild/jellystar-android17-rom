@@ -2,6 +2,7 @@ package com.jellystar.lights;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
@@ -11,17 +12,24 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Resources;
 import android.content.res.XmlResourceParser;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.nfc.NfcAdapter;
+import android.nfc.Tag;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -49,11 +57,23 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
     private Switch ledSwitch;
     private TextView statusBadge;
 
-    // Rear white LED belt controls (2 real hardware channels, white-only)
+    // Capacitive key haptic strength controls (Off 0ms / Light 15ms / Crisp 24ms / Strong 36ms)
+    private static final int[] HAPTIC_VALUES = {
+        Prefs.HAPTIC_OFF, Prefs.HAPTIC_LIGHT, Prefs.HAPTIC_CRISP, Prefs.HAPTIC_STRONG
+    };
+    private static final String[] HAPTIC_LABELS = {"关闭", "轻柔 15ms", "清脆 24ms", "强劲 36ms"};
+    private final TextView[] hapticBtns = new TextView[4];
+    private int curHapticMs = Prefs.HAPTIC_CRISP;
+
+    // Rear white LED belt controls (2 real hardware channels, white-only, 2000mAh battery guard)
     private final CheckBox[] zoneBoxes = new CheckBox[2];
     private TextView btnModeAlways, btnModeBreath;
     private SeekBar seekBright;
     private TextView lblBright;
+    private TextView ledStatusSub;
+    private Switch ledGuardSwitch;
+    private boolean curLedGuard = true;
+    private String curLedThrottle = "NONE";
 
     // Hardware side key controls
     private TextView keyHwInfo;
@@ -64,6 +84,28 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
     private String curDouble = "NONE";
     private String curLong = "NONE";
     private boolean curWake = true;
+
+    // NFC Door Access Card & Tap-to-Pay Hub controls
+    private ScrollView rootScroll;
+    private LinearLayout nfcCard;
+    private Switch nfcSwitch;
+    private Switch nfcRfGuardSwitch;
+    private TextView nfcStatusSub;
+    private TextView nfcPaySub;
+    private LinearLayout nfcCardsBox;
+    private NfcAdapter nfcAdapter;
+    private boolean nfcReaderDialogActive = false;
+    private int curNfcState = 0;
+    private boolean curNfcRfGuard = true;
+    private boolean curNfcEmuActive = false;
+    private String curNfcActiveUid = "";
+
+    private TextView btnUsbCharging;
+    private TextView btnUsbMtp;
+    private TextView usbStatusSub;
+    private boolean curUsbMtp = false;
+    private TextView btnBgFreeze;
+    private TextView bgFreezeSub;
 
     private boolean updatingUi = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -115,28 +157,41 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (handleQsTilePreferences(getIntent())) {
+            return;
+        }
         getWindow().setStatusBarColor(0xFF10131A);
         getWindow().setNavigationBarColor(0xFF10131A);
 
         ScrollView scroll = new ScrollView(this);
+        rootScroll = scroll;
         scroll.setBackgroundColor(0xFF10131A);
         scroll.setFillViewport(true);
+        nfcAdapter = NfcAdapter.getDefaultAdapter(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(12);
-        root.setPadding(pad, dp(16), pad, dp(24));
+        final int baseHoriz = dp(10);
+        final int baseTop = dp(8);
+        final int baseBottom = dp(18);
+        root.setPadding(baseHoriz, baseTop, baseHoriz, baseBottom);
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets bars = insets.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            scroll.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
         scroll.addView(root, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Header
+        // Compact Header for 3.0" 480x854 viewport
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = new TextView(this);
-        title.setText("Jelly Star 控制 v3");
+        title.setText("Jelly Star 控制");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTypeface(null, Typeface.BOLD);
         hdr.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -149,67 +204,134 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         hdr.addView(statusBadge);
         root.addView(hdr);
 
-        addSpacer(root, 10);
+        addSpacer(root, 8);
 
-        // Card 1: Hardware Side Button Mapper
-        LinearLayout keyCard = makeCard();
-        keyCard.addView(makeTitle("实体侧键映射（开机键下方）"));
-        keyHwInfo = makeSub("支持整机全部已安装 APK + 语音/拍照/扫码等应用内动作");
-        keyCard.addView(keyHwInfo);
+        // Card 1: Capacitive Navigation Key Haptics (Off / Light 15ms / Crisp 24ms / Strong 36ms)
+        LinearLayout hapCard = makeCard();
+        hapCard.addView(makeTitle("电容三键震感"));
+        hapCard.addView(makeSub("返回 / 主页 / 多任务轻触震动 · 关闭后彻底无震感 · 息屏防误触"));
+        addSpacer(hapCard, 6);
+        LinearLayout hapRow = new LinearLayout(this);
+        hapRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < HAPTIC_VALUES.length; i++) {
+            final int msVal = HAPTIC_VALUES[i];
+            TextView hBtn = makePillButton(HAPTIC_LABELS[i], 0xFF242B3A, 0xFFB0BEC5);
+            hBtn.setOnClickListener(v -> {
+                curHapticMs = msVal;
+                updateHapticButtons();
+                LedBeltClient.setCapHapticAsync(this, msVal, msVal > 0, ok -> {
+                    updateDaemonBadge(ok);
+                    if (!ok) Toast.makeText(this, "后台服务未响应", Toast.LENGTH_SHORT).show();
+                });
+            });
+            hapticBtns[i] = hBtn;
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            hlp.setMargins(i == 0 ? 0 : dp(2), 0, i == (HAPTIC_VALUES.length - 1) ? 0 : dp(2), 0);
+            hapRow.addView(hBtn, hlp);
+        }
+        hapCard.addView(hapRow);
+        root.addView(hapCard);
 
-        addSpacer(keyCard, 6);
-        keyLiveReadout = new TextView(this);
-        keyLiveReadout.setText("实时检测: 按一下侧键即可读出硬件设备与键值");
-        keyLiveReadout.setTextColor(0xFF90CAF9);
-        keyLiveReadout.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        keyLiveReadout.setPadding(dp(8), dp(6), dp(8), dp(6));
-        keyLiveReadout.setBackground(pillBg(0xFF141C2B));
-        keyCard.addView(keyLiveReadout);
+        addSpacer(root, 8);
 
-        addSpacer(keyCard, 8);
-        valShort = addKeyRow(keyCard, "单击", () -> openGesturePicker("SHORT"));
-        addSpacer(keyCard, 6);
-        valDouble = addKeyRow(keyCard, "双击", () -> openGesturePicker("DOUBLE"));
-        addSpacer(keyCard, 6);
-        valLong = addKeyRow(keyCard, "长按", () -> openGesturePicker("LONG"));
-
-        addSpacer(keyCard, 8);
-        LinearLayout wakeRow = new LinearLayout(this);
-        wakeRow.setOrientation(LinearLayout.HORIZONTAL);
-        wakeRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView wakeLbl = makeSub("息屏时唤醒并执行动作（手电/灯带/切歌支持息屏盲按）");
-        wakeRow.addView(wakeLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        wakeSwitch = new Switch(this);
-        wakeSwitch.setChecked(true);
-        wakeSwitch.setOnCheckedChangeListener((btn, checked) -> {
+        // Card 1B: NFC Door Card & Tap-to-Pay Hub (Alipay / UnionPay / 13.56MHz)
+        nfcCard = makeCard();
+        LinearLayout nfcHdrRow = new LinearLayout(this);
+        nfcHdrRow.setOrientation(LinearLayout.HORIZONTAL);
+        nfcHdrRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout nfcHdrText = new LinearLayout(this);
+        nfcHdrText.setOrientation(LinearLayout.VERTICAL);
+        nfcHdrText.addView(makeTitle("NFC 门禁与贴一贴"));
+        nfcStatusSub = makeSub("检测 NFC 状态中...");
+        nfcHdrText.addView(nfcStatusSub);
+        nfcHdrRow.addView(nfcHdrText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nfcSwitch = new Switch(this);
+        nfcSwitch.setOnCheckedChangeListener((btn, checked) -> {
             if (!updatingUi) {
-                curWake = checked;
-                saveKeyConfig();
+                nfcStatusSub.setText(checked ? "正在开启 NFC..." : "正在关闭 NFC...");
+                LedBeltClient.setNfcEnabledAsync(this, checked, ok -> {
+                    if (!ok) Toast.makeText(this, "NFC 切换失败", Toast.LENGTH_SHORT).show();
+                    handler.postDelayed(this::refreshNfcStatus, 350);
+                });
             }
         });
-        wakeRow.addView(wakeSwitch);
-        keyCard.addView(wakeRow);
+        nfcHdrRow.addView(nfcSwitch);
+        nfcCard.addView(nfcHdrRow);
 
-        addSpacer(keyCard, 8);
-        LinearLayout testRow = new LinearLayout(this);
-        testRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[][] tests = {{"测试单击", "SHORT"}, {"测试双击", "DOUBLE"}, {"测试长按", "LONG"}};
-        for (int i = 0; i < tests.length; i++) {
-            final String gCode = tests[i][1];
-            TextView tBtn = makePillButton(tests[i][0], 0xFF283593, Color.WHITE);
-            tBtn.setOnClickListener(v -> LedBeltClient.testKeyGestureAsync(gCode, ok -> {
-                if (!ok) Toast.makeText(this, "后台服务未响应", Toast.LENGTH_SHORT).show();
-            }));
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            tlp.setMargins(i == 0 ? 0 : dp(3), 0, i == 2 ? 0 : dp(3), 0);
-            testRow.addView(tBtn, tlp);
+        addSpacer(nfcCard, 5);
+        nfcPaySub = makeSub("默认支付: 检测中... · 不拦截支付宝「碰一下」NDEF");
+        nfcCard.addView(nfcPaySub);
+
+        addSpacer(nfcCard, 5);
+        LinearLayout nfcGuardRow = new LinearLayout(this);
+        nfcGuardRow.setOrientation(LinearLayout.HORIZONTAL);
+        nfcGuardRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView nfcGuardLbl = makeSub("息屏关闭读卡轮询 (0mA 省电，保留 HCE 监听)");
+        nfcGuardRow.addView(nfcGuardLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nfcRfGuardSwitch = new Switch(this);
+        nfcRfGuardSwitch.setChecked(true);
+        nfcRfGuardSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (!updatingUi) {
+                curNfcRfGuard = checked;
+                LedBeltClient.setNfcRfGuardAsync(this, checked, ok -> refreshNfcStatus());
+            }
+        });
+        nfcGuardRow.addView(nfcRfGuardSwitch);
+        nfcCard.addView(nfcGuardRow);
+
+        addSpacer(nfcCard, 6);
+        LinearLayout nfcBtnRow = new LinearLayout(this);
+        nfcBtnRow.setOrientation(LinearLayout.HORIZONTAL);
+        TextView btnScanCard = makePillButton("读卡建档", 0xFF00695C, Color.WHITE);
+        btnScanCard.setOnClickListener(v -> openNfcScanDialog());
+        TextView btnWriteCard = makePillButton("写卡/标签", 0xFF283593, Color.WHITE);
+        btnWriteCard.setOnClickListener(v -> openNfcWriteMenuDialog());
+        TextView btnStopEmu = makePillButton("停止模拟", 0xFF37474F, 0xFFE0E6F0);
+        btnStopEmu.setOnClickListener(v -> stopNfcEmulation());
+        TextView btnPaySettings = makePillButton("支付设置", 0xFF263042, 0xFFB3E5FC);
+        btnPaySettings.setOnClickListener(v -> openSystemNfcPaymentSettings());
+        TextView[] nBtns = {btnScanCard, btnWriteCard, btnStopEmu, btnPaySettings};
+        for (int i = 0; i < nBtns.length; i++) {
+            LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            nlp.setMargins(i == 0 ? 0 : dp(2), 0, i == nBtns.length - 1 ? 0 : dp(2), 0);
+            nfcBtnRow.addView(nBtns[i], nlp);
         }
-        keyCard.addView(testRow);
-        root.addView(keyCard);
+        nfcCard.addView(nfcBtnRow);
 
-        addSpacer(root, 10);
+        addSpacer(nfcCard, 6);
+        nfcCardsBox = new LinearLayout(this);
+        nfcCardsBox.setOrientation(LinearLayout.VERTICAL);
+        nfcCard.addView(nfcCardsBox);
+        root.addView(nfcCard);
 
-        // Card 2: Camera Flashlight
+        addSpacer(root, 8);
+
+        // Card 1.5: USB Mode Quick Toggle (2-option: Charging Only / File Transfer MTP)
+        LinearLayout usbCard = makeCard();
+        usbCard.addView(makeTitle("USB 连接模式"));
+        usbStatusSub = makeSub("正在读取 USB 状态...");
+        usbCard.addView(usbStatusSub);
+        addSpacer(usbCard, 6);
+
+        LinearLayout usbRow = new LinearLayout(this);
+        usbRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnUsbCharging = makePillButton("⚡ 仅充电 (无传输)", 0xFF283593, Color.WHITE);
+        btnUsbMtp = makePillButton("📁 文件传输 (MTP)", 0xFF283040, 0xFFB0BEC5);
+        LinearLayout.LayoutParams uLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        uLp1.setMargins(0, 0, dp(4), 0);
+        LinearLayout.LayoutParams uLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        uLp2.setMargins(dp(4), 0, 0, 0);
+        usbRow.addView(btnUsbCharging, uLp1);
+        usbRow.addView(btnUsbMtp, uLp2);
+        usbCard.addView(usbRow);
+
+        btnUsbCharging.setOnClickListener(v -> applyUsbMode(false));
+        btnUsbMtp.setOnClickListener(v -> applyUsbMode(true));
+        root.addView(usbCard);
+
+        addSpacer(root, 8);
+
+        // Card 2: Camera Flashlight (Compact single row)
         LinearLayout torchCard = makeCard();
         LinearLayout torchRow = new LinearLayout(this);
         torchRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -217,7 +339,7 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         LinearLayout torchText = new LinearLayout(this);
         torchText.setOrientation(LinearLayout.VERTICAL);
         torchText.addView(makeTitle("后置手电筒"));
-        torchText.addView(makeSub("原生相机闪光灯 HAL，下拉快捷栏「手电筒」一键开关"));
+        torchText.addView(makeSub("原生相机闪光灯 · 10 分钟防误触自动熄灭"));
         torchRow.addView(torchText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         torchSwitch = new Switch(this);
         torchSwitch.setOnCheckedChangeListener((btn, checked) -> {
@@ -229,32 +351,50 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         torchCard.addView(torchRow);
         root.addView(torchCard);
 
-        addSpacer(root, 10);
+        addSpacer(root, 8);
 
-        // Card 3: Rear LED Belt (Monochrome White, 2 channels, Always-On / Breath)
+        // Card 2.5: One-Tap Background Resident Freeze (2000mAh / 8GB RAM optimization)
+        LinearLayout freezeCard = makeCard();
+        freezeCard.addView(makeTitle("后台驻留冻结"));
+        bgFreezeSub = makeSub("安全清理缓存及高耗电后台（不影响前台 / 音乐 / 输入法 / NFC）");
+        freezeCard.addView(bgFreezeSub);
+        addSpacer(freezeCard, 6);
+        btnBgFreeze = makePillButton("一键冻结后台驻留 (释放内存/省电)", 0xFF1565C0, Color.WHITE);
+        btnBgFreeze.setPadding(dp(8), dp(8), dp(8), dp(8));
+        btnBgFreeze.setOnClickListener(v -> runBgFreeze());
+        freezeCard.addView(btnBgFreeze);
+        root.addView(freezeCard);
+
+        addSpacer(root, 8);
+
+        // Card 3: Rear LED Belt (Monochrome White, 2 channels, Always-On / Breath, 2000mAh guard)
         LinearLayout ledCard = makeCard();
         LinearLayout ledRow = new LinearLayout(this);
         ledRow.setOrientation(LinearLayout.HORIZONTAL);
         ledRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout ledText = new LinearLayout(this);
         ledText.setOrientation(LinearLayout.VERTICAL);
-        ledText.addView(makeTitle("背部透明灯带（白光）"));
-        ledText.addView(makeSub("硬件为单色白光双通道灯带（无 RGB 彩灯）"));
+        ledText.addView(makeTitle("背部透明灯带"));
+        ledStatusSub = makeSub("单色白光双通道灯带");
+        ledText.addView(ledStatusSub);
         ledRow.addView(ledText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ledSwitch = new Switch(this);
         ledSwitch.setOnCheckedChangeListener((btn, checked) -> {
             if (!updatingUi) {
-                LedBeltClient.applySavedAsync(this, checked, this::updateDaemonBadge);
+                LedBeltClient.applySavedAsync(this, checked, ok -> {
+                    updateDaemonBadge(ok);
+                    refreshKeyStatus(false);
+                });
             }
         });
         ledRow.addView(ledSwitch);
         ledCard.addView(ledRow);
 
         // 2 hardware channels (bit 0 = 通道1, bit 1 = 通道2)
-        addSpacer(ledCard, 8);
+        addSpacer(ledCard, 6);
         LinearLayout zoneRow = new LinearLayout(this);
         zoneRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] zoneNames = {"灯带通道 1", "灯带通道 2"};
+        String[] zoneNames = {"通道 1", "通道 2"};
         for (int i = 0; i < 2; i++) {
             CheckBox cb = new CheckBox(this);
             cb.setText(zoneNames[i]);
@@ -277,7 +417,7 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         ledCard.addView(zoneRow);
 
         // Mode toggle: Always-On vs Breath
-        addSpacer(ledCard, 8);
+        addSpacer(ledCard, 6);
         LinearLayout modeRow = new LinearLayout(this);
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         btnModeAlways = makePillButton("常亮模式", 0xFF37474F, Color.WHITE);
@@ -293,22 +433,22 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
             LedBeltClient.applySavedAsync(this, true, this::updateDaemonBadge);
         });
         LinearLayout.LayoutParams mlp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mlp1.setMargins(0, 0, dp(4), 0);
+        mlp1.setMargins(0, 0, dp(3), 0);
         LinearLayout.LayoutParams mlp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        mlp2.setMargins(dp(4), 0, 0, 0);
+        mlp2.setMargins(dp(3), 0, 0, 0);
         modeRow.addView(btnModeAlways, mlp1);
         modeRow.addView(btnModeBreath, mlp2);
         ledCard.addView(modeRow);
 
         // Brightness slider + presets
-        addSpacer(ledCard, 10);
-        lblBright = makeSub("白光亮度: 60%");
+        addSpacer(ledCard, 6);
+        lblBright = makeSub("亮度: 60%");
         ledCard.addView(lblBright);
         seekBright = new SeekBar(this);
         seekBright.setMax(99);
         seekBright.setOnSeekBarChangeListener(new SimpleSeek(p -> {
             int br = p + 1;
-            lblBright.setText("白光亮度: " + br + "%");
+            lblBright.setText("亮度: " + br + "%");
             if (!updatingUi) {
                 Prefs.setBrightness(this, br);
                 scheduleApply();
@@ -316,10 +456,11 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         }));
         ledCard.addView(seekBright);
 
-        addSpacer(ledCard, 6);
+        addSpacer(ledCard, 4);
         LinearLayout brRow = new LinearLayout(this);
         brRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int brVal : BRIGHT_PRESETS) {
+        for (int i = 0; i < BRIGHT_PRESETS.length; i++) {
+            final int brVal = BRIGHT_PRESETS[i];
             TextView bBtn = makePillButton(brVal + "%", 0xFF263042, 0xFFE3F2FD);
             bBtn.setOnClickListener(v -> {
                 Prefs.setBrightness(this, brVal);
@@ -327,24 +468,125 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
                 LedBeltClient.applySavedAsync(this, true, this::updateDaemonBadge);
             });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            blp.setMargins(dp(3), 0, dp(3), 0);
+            blp.setMargins(i == 0 ? 0 : dp(2), 0, i == (BRIGHT_PRESETS.length - 1) ? 0 : dp(2), 0);
             brRow.addView(bBtn, blp);
         }
         ledCard.addView(brRow);
+
+        // 2000mAh Battery Saver / Low-battery LED belt protection toggle
+        addSpacer(ledCard, 6);
+        LinearLayout guardRow = new LinearLayout(this);
+        guardRow.setOrientation(LinearLayout.HORIZONTAL);
+        guardRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView guardLbl = makeSub("省电保护 (≤25%或省电模式降功耗 · ≤15%自动关灯)");
+        guardRow.addView(guardLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ledGuardSwitch = new Switch(this);
+        ledGuardSwitch.setChecked(true);
+        ledGuardSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (!updatingUi) {
+                curLedGuard = checked;
+                LedBeltClient.setLedBatteryGuardAsync(this, checked, ok -> {
+                    updateDaemonBadge(ok);
+                    refreshKeyStatus(false);
+                });
+            }
+        });
+        guardRow.addView(ledGuardSwitch);
+        ledCard.addView(guardRow);
         root.addView(ledCard);
 
-        addSpacer(root, 10);
+        addSpacer(root, 8);
 
-        // Card 4: Tips
-        LinearLayout tipCard = makeCard();
-        tipCard.addView(makeTitle("使用说明"));
-        tipCard.addView(makeSub(
-            "• 单击/双击/长按均可绑定整机任意已安装 APK（如支付宝、Alma、相机等）\n" +
-            "• 支持应用内直达动作：Alma 语音对话、相机拍照/快门、支付宝扫一扫/付款码，或自动读取任意 App 内置快捷动作\n" +
-            "• 双击保持「无动作」时，单击零延迟立即触发；设置双击后连击间隔约 270ms"));
-        root.addView(tipCard);
+        // Card 4: Hardware Side Button Mapper
+        LinearLayout keyCard = makeCard();
+        keyCard.addView(makeTitle("实体侧键映射"));
+        keyHwInfo = makeSub("支持整机全部 APK + 语音/拍照/扫码动作");
+        keyCard.addView(keyHwInfo);
+
+        addSpacer(keyCard, 5);
+        keyLiveReadout = new TextView(this);
+        keyLiveReadout.setText("实时检测: 按一下侧键读出键值");
+        keyLiveReadout.setTextColor(0xFF90CAF9);
+        keyLiveReadout.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        keyLiveReadout.setPadding(dp(8), dp(5), dp(8), dp(5));
+        keyLiveReadout.setBackground(pillBg(0xFF141C2B));
+        keyCard.addView(keyLiveReadout);
+
+        addSpacer(keyCard, 6);
+        valShort = addKeyRow(keyCard, "单击", () -> openGesturePicker("SHORT"));
+        addSpacer(keyCard, 5);
+        valDouble = addKeyRow(keyCard, "双击", () -> openGesturePicker("DOUBLE"));
+        addSpacer(keyCard, 5);
+        valLong = addKeyRow(keyCard, "长按", () -> openGesturePicker("LONG"));
+
+        addSpacer(keyCard, 6);
+        LinearLayout wakeRow = new LinearLayout(this);
+        wakeRow.setOrientation(LinearLayout.HORIZONTAL);
+        wakeRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView wakeLbl = makeSub("息屏唤醒触发（手电/灯带/媒体支持息屏盲按）");
+        wakeRow.addView(wakeLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        wakeSwitch = new Switch(this);
+        wakeSwitch.setChecked(true);
+        wakeSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (!updatingUi) {
+                curWake = checked;
+                saveKeyConfig();
+            }
+        });
+        wakeRow.addView(wakeSwitch);
+        keyCard.addView(wakeRow);
+
+        addSpacer(keyCard, 6);
+        LinearLayout testRow = new LinearLayout(this);
+        testRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[][] tests = {{"测试单击", "SHORT"}, {"测试双击", "DOUBLE"}, {"测试长按", "LONG"}};
+        for (int i = 0; i < tests.length; i++) {
+            final String gCode = tests[i][1];
+            TextView tBtn = makePillButton(tests[i][0], 0xFF283593, Color.WHITE);
+            tBtn.setOnClickListener(v -> LedBeltClient.testKeyGestureAsync(gCode, ok -> {
+                if (!ok) Toast.makeText(this, "后台服务未响应", Toast.LENGTH_SHORT).show();
+            }));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.setMargins(i == 0 ? 0 : dp(2), 0, i == 2 ? 0 : dp(2), 0);
+            testRow.addView(tBtn, tlp);
+        }
+        keyCard.addView(testRow);
+        root.addView(keyCard);
+
+        addSpacer(root, 6);
+        TextView footTip = makeSub("提示：双击保持「无动作」时单击零延迟立即触发；设置双击后连击判定窗口为 300ms。");
+        footTip.setPadding(dp(4), 0, dp(4), 0);
+        root.addView(footTip);
 
         setContentView(scroll);
+        scroll.requestApplyInsets();
+    }
+
+    private boolean handleQsTilePreferences(Intent intent) {
+        if (intent == null
+                || !"android.service.quicksettings.action.QS_TILE_PREFERENCES".equals(intent.getAction())) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            ComponentName cn = intent.getParcelableExtra(
+                Intent.EXTRA_COMPONENT_NAME, ComponentName.class);
+            if (cn != null && EdnovasTileService.class.getName().equals(cn.getClassName())) {
+                try {
+                    Intent launch = getPackageManager().getLaunchIntentForPackage("com.ednovas.clash");
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(launch);
+                    } else {
+                        Toast.makeText(this, "未找到 Ednovas 应用", Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Exception e) {
+                    Toast.makeText(this, "打开 Ednovas 失败", Toast.LENGTH_SHORT).show();
+                }
+                finish();
+                return true;
+            }
+        }
+        return false;
     }
 
     @Override
@@ -354,12 +596,32 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         LedBeltClient.addListener(this);
         syncUiFromState();
         refreshKeyStatus(true);
+        refreshNfcStatus();
+        refreshUsbStatus();
+        renderNfcCardsList();
+        if ("nfc".equals(getIntent().getStringExtra("focus")) && rootScroll != null && nfcCard != null) {
+            handler.postDelayed(() -> rootScroll.smoothScrollTo(0, nfcCard.getTop()), 150);
+        }
         handler.removeCallbacks(keyPollRunnable);
         handler.postDelayed(keyPollRunnable, 1000);
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (handleQsTilePreferences(intent)) {
+            return;
+        }
+        if (intent != null && "nfc".equals(intent.getStringExtra("focus"))
+                && rootScroll != null && nfcCard != null) {
+            handler.post(() -> rootScroll.smoothScrollTo(0, nfcCard.getTop()));
+        }
+    }
+
+    @Override
     protected void onPause() {
+        stopForegroundNfcReader();
         TorchManager.removeListener(this);
         LedBeltClient.removeListener(this);
         handler.removeCallbacks(debouncedApply);
@@ -392,9 +654,547 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         zoneBoxes[1].setChecked(mask.charAt(0) == '1');
         int br = Prefs.getBrightness(this);
         seekBright.setProgress(br - 1);
-        lblBright.setText("白光亮度: " + br + "%");
+        lblBright.setText("亮度: " + br + "%");
+        curHapticMs = Prefs.getCapHapticMs(this);
+        curLedGuard = Prefs.isLedBatteryGuard(this);
+        ledGuardSwitch.setChecked(curLedGuard);
+        curNfcRfGuard = Prefs.isNfcRfGuard(this);
+        nfcRfGuardSwitch.setChecked(curNfcRfGuard);
         updateModeButtons();
+        updateHapticButtons();
+        updateLedThrottleLabel();
         updatingUi = false;
+    }
+
+    private void refreshNfcStatus() {
+        LedBeltClient.getNfcStatusAsync(this, st -> {
+            if (!st.daemonOk) {
+                nfcStatusSub.setText(nfcAdapter == null ? "未检测到 NFC 硬件" : "服务未连，等待硬件守护进程");
+                return;
+            }
+            curNfcState = st.state;
+            curNfcRfGuard = st.rfGuard;
+            curNfcEmuActive = st.emulateActive;
+            curNfcActiveUid = st.activeUid;
+
+            updatingUi = true;
+            nfcSwitch.setChecked(st.state == 3 || st.state == 2);
+            nfcRfGuardSwitch.setChecked(st.rfGuard);
+            updatingUi = false;
+
+            if (st.state == 3) {
+                if (st.emulateActive && !st.activeUid.isEmpty()) {
+                    NfcCardStore.CardProfile cp = NfcCardStore.findByUid(this, st.activeUid);
+                    String name = (cp != null) ? cp.name : "自定义卡";
+                    nfcStatusSub.setText("NFC 已开启 · THN31 模拟中: " + name + " (" + st.activeUid + ")");
+                    nfcStatusSub.setTextColor(0xFFB9F6CA);
+                } else if (st.pausedReader) {
+                    nfcStatusSub.setText("NFC 已开启 · 息屏读卡轮询休眠中");
+                    nfcStatusSub.setTextColor(0xFFFFE082);
+                } else {
+                    nfcStatusSub.setText("NFC 已开启 · 13.56MHz 门禁 / 贴一贴就绪");
+                    nfcStatusSub.setTextColor(0xFF9AA5B8);
+                }
+            } else if (st.state == 2 || st.state == 4) {
+                nfcStatusSub.setText("NFC 状态切换中...");
+                nfcStatusSub.setTextColor(0xFFFFE082);
+            } else {
+                nfcStatusSub.setText("NFC 已关闭（点击开关开启）");
+                nfcStatusSub.setTextColor(0xFF9AA5B8);
+            }
+
+            String payText = describePayPackage(st.preferredPayPkg);
+            boolean hasAlipay = isPackageInstalled("com.eg.android.AlipayGphone");
+            boolean hasUnionPay = isPackageInstalled("com.unionpay");
+            StringBuilder pb = new StringBuilder();
+            pb.append("默认 HCE 支付: ").append(payText);
+            if (hasAlipay) pb.append(" · 支付宝碰一下已就绪");
+            if (hasUnionPay) pb.append(" · 云闪付已安装");
+            nfcPaySub.setText(pb.toString());
+            renderNfcCardsList();
+        });
+    }
+
+    private void refreshUsbStatus() {
+        LedBeltClient.getUsbStatusAsync(st -> {
+            updateUsbModeButtons(st.daemonOk, st.isMtp);
+        });
+    }
+
+    private void applyUsbMode(boolean mtp) {
+        updateUsbModeButtons(true, mtp);
+        usbStatusSub.setText("切换中: " + (mtp ? "文件传输 (MTP)..." : "仅充电..."));
+        usbStatusSub.setTextColor(0xFFFFE082);
+        LedBeltClient.setUsbModeAsync(this, mtp, ok -> {
+            if (!ok) {
+                Toast.makeText(this, "USB 模式切换失败（请检查硬件守护进程）", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, mtp ? "已切换为文件传输 (MTP)" : "已切换为仅充电", Toast.LENGTH_SHORT).show();
+            }
+            refreshUsbStatus();
+        });
+    }
+
+    private void updateUsbModeButtons(boolean daemonOk, boolean isMtp) {
+        curUsbMtp = isMtp;
+        if (!daemonOk) {
+            usbStatusSub.setText("服务未连，等待硬件守护进程");
+            usbStatusSub.setTextColor(0xFFFFCCBC);
+        } else if (isMtp) {
+            usbStatusSub.setText("当前: 文件传输 (MTP)");
+            usbStatusSub.setTextColor(0xFFB9F6CA);
+        } else {
+            usbStatusSub.setText("当前: 仅充电 (无数据传输)");
+            usbStatusSub.setTextColor(0xFF9AA5B8);
+        }
+        btnUsbCharging.setBackground(pillBg(!isMtp ? 0xFF1565C0 : 0xFF283040));
+        btnUsbCharging.setTextColor(!isMtp ? Color.WHITE : 0xFF9AA5B8);
+        btnUsbMtp.setBackground(pillBg(isMtp ? 0xFF1B5E20 : 0xFF283040));
+        btnUsbMtp.setTextColor(isMtp ? Color.WHITE : 0xFF9AA5B8);
+    }
+
+    private void runBgFreeze() {
+        btnBgFreeze.setEnabled(false);
+        btnBgFreeze.setText("正在冻结后台...");
+        btnBgFreeze.setBackground(pillBg(0xFF37474F));
+        LedBeltClient.freezeBackgroundAsync(res -> {
+            btnBgFreeze.setEnabled(true);
+            btnBgFreeze.setText("一键冻结后台驻留 (释放内存/省电)");
+            btnBgFreeze.setBackground(pillBg(0xFF1565C0));
+            if (!res.daemonOk) {
+                updateDaemonBadge(false);
+                bgFreezeSub.setText("服务未响应，请稍后重试");
+                bgFreezeSub.setTextColor(0xFFFFCCBC);
+                Toast.makeText(this, "后台服务未响应", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            updateDaemonBadge(true);
+            String msg = String.format(Locale.US,
+                "已释放 %d MB 内存 · 冻结 %d 个高耗电后台 · 当前可用 %d MB",
+                res.reclaimedMb, res.stoppedCount, res.availMb);
+            bgFreezeSub.setText(msg);
+            bgFreezeSub.setTextColor(0xFFB9F6CA);
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private String describePayPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty() || "none".equals(pkg)) return "未设置(仅保留 HCE 门禁)";
+        if ("com.eg.android.AlipayGphone".equals(pkg)) return "支付宝";
+        if ("com.unionpay".equals(pkg)) return "云闪付";
+        String lbl = lookupAppLabel(pkg);
+        return lbl != null ? lbl : pkg;
+    }
+
+    private boolean isPackageInstalled(String pkg) {
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void renderNfcCardsList() {
+        nfcCardsBox.removeAllViews();
+        List<NfcCardStore.CardProfile> cards = NfcCardStore.loadAll(this);
+        if (cards.isEmpty()) {
+            TextView empty = makeSub("暂无保存的门禁卡/标签，点击「读卡建档」贴在手机背面即可录入。");
+            empty.setPadding(dp(4), dp(4), dp(4), dp(2));
+            nfcCardsBox.addView(empty);
+            return;
+        }
+        String activeId = Prefs.getActiveNfcCardId(this);
+        for (int i = 0; i < cards.size(); i++) {
+            final NfcCardStore.CardProfile cp = cards.get(i);
+            final boolean isActive = (curNfcEmuActive && cp.uidHex.equalsIgnoreCase(curNfcActiveUid))
+                || (!curNfcEmuActive && cp.id.equals(activeId) && !activeId.isEmpty());
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8), dp(6), dp(8), dp(6));
+            row.setBackground(pillBg(isActive ? 0xFF163322 : 0xFF242B3A));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.setMargins(0, i == 0 ? 0 : dp(4), 0, 0);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            TextView t1 = new TextView(this);
+            t1.setText((isActive ? "[模拟中] " : "") + cp.name);
+            t1.setTextColor(isActive ? 0xFFB9F6CA : Color.WHITE);
+            t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            t1.setTypeface(null, Typeface.BOLD);
+            t1.setSingleLine(true);
+            t1.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(t1);
+
+            TextView t2 = new TextView(this);
+            t2.setText("UID " + cp.formattedUid() + " · ATQA " + cp.atqaHex + " · SAK " + cp.sakHex);
+            t2.setTextColor(0xFF90CAF9);
+            t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            t2.setSingleLine(true);
+            t2.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(t2);
+
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView actBtn = makePillButton(isActive ? "停用" : "启用",
+                isActive ? 0xFF455A64 : 0xFF1565C0, Color.WHITE);
+            actBtn.setPadding(dp(8), dp(5), dp(8), dp(5));
+            actBtn.setOnClickListener(v -> {
+                if (isActive) {
+                    stopNfcEmulation();
+                } else {
+                    activateNfcCard(cp);
+                }
+            });
+            row.addView(actBtn);
+
+            row.setOnClickListener(v -> openNfcCardOptionsDialog(cp));
+            nfcCardsBox.addView(row, rlp);
+        }
+    }
+
+    private void activateNfcCard(NfcCardStore.CardProfile cp) {
+        Prefs.setActiveNfcCardId(this, cp.id);
+        if (curNfcState != 3) {
+            LedBeltClient.setNfcEnabledAsync(this, true, ok -> {
+                if (ok) {
+                    handler.postDelayed(() -> doEmulateCard(cp), 450);
+                } else {
+                    Toast.makeText(this, "请先开启系统 NFC", Toast.LENGTH_SHORT).show();
+                }
+            });
+        } else {
+            doEmulateCard(cp);
+        }
+    }
+
+    private void doEmulateCard(NfcCardStore.CardProfile cp) {
+        LedBeltClient.setNfcEmulateAsync(this, true, cp.uidHex, cp.atqaHex, cp.sakHex, ok -> {
+            refreshNfcStatus();
+            if (ok) {
+                Toast.makeText(this,
+                    "已激活「" + cp.name + "」UID 硬件模拟 + ISO-DEP HCE", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this,
+                    "硬件 UID 模拟未响应（仅启用 ISO-DEP HCE；加密 M1 卡请写入 CUID 空白卡）",
+                    Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void stopNfcEmulation() {
+        Prefs.setActiveNfcCardId(this, "");
+        LedBeltClient.setNfcEmulateAsync(this, false, "", "0400", "08", ok -> {
+            refreshNfcStatus();
+            Toast.makeText(this, "已停止门禁卡模拟", Toast.LENGTH_SHORT).show();
+        });
+    }
+
+    private void openSystemNfcPaymentSettings() {
+        Intent[] intents = {
+            new Intent("android.settings.NFC_PAYMENT_SETTINGS"),
+            new Intent(Settings.ACTION_NFC_SETTINGS),
+            new Intent(Settings.ACTION_WIRELESS_SETTINGS)
+        };
+        for (Intent i : intents) {
+            try {
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {}
+        }
+        Toast.makeText(this, "无法打开系统 NFC 设置", Toast.LENGTH_SHORT).show();
+    }
+
+    private void stopForegroundNfcReader() {
+        if (nfcReaderDialogActive && nfcAdapter != null) {
+            try {
+                nfcAdapter.disableReaderMode(this);
+            } catch (Exception ignored) {}
+        }
+        nfcReaderDialogActive = false;
+    }
+
+    private void startForegroundNfcReader(NfcAdapter.ReaderCallback cb) {
+        if (nfcAdapter == null) return;
+        stopForegroundNfcReader();
+        int flags = NfcAdapter.FLAG_READER_NFC_A
+            | NfcAdapter.FLAG_READER_NFC_B
+            | NfcAdapter.FLAG_READER_NFC_F
+            | NfcAdapter.FLAG_READER_NFC_V
+            | NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS;
+        Bundle extras = new Bundle();
+        extras.putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, 250);
+        try {
+            nfcAdapter.enableReaderMode(this, cb, flags, extras);
+            nfcReaderDialogActive = true;
+        } catch (Exception e) {
+            Toast.makeText(this, "启动读卡模式失败: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openNfcScanDialog() {
+        if (nfcAdapter == null) {
+            Toast.makeText(this, "本机未检测到 NFC 硬件", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!nfcAdapter.isEnabled()) {
+            Toast.makeText(this, "请先打开上方 NFC 开关", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        TextView msg = makeSub("请将 13.56MHz 门禁卡或 NFC 标签贴在手机背面摄像头下方...\n\n"
+            + "仅在当前窗口打开时接管读卡，关闭后不拦截支付宝「碰一下」。");
+        msg.setTextColor(Color.WHITE);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        msg.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+            .setTitle("读卡建档 (13.56MHz)")
+            .setView(msg)
+            .setNegativeButton("取消", (d, w) -> stopForegroundNfcReader())
+            .create();
+        dlg.setOnDismissListener(d -> stopForegroundNfcReader());
+
+        startForegroundNfcReader((Tag tag) -> {
+            NfcCardStore.CardProfile scanned = NfcCardStore.readTag(tag);
+            handler.post(() -> {
+                stopForegroundNfcReader();
+                if (dlg.isShowing()) dlg.dismiss();
+                if (scanned == null) {
+                    Toast.makeText(this, "未读出有效 UID", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                openSaveScannedCardDialog(scanned);
+            });
+        });
+        dlg.show();
+    }
+
+    private void openSaveScannedCardDialog(final NfcCardStore.CardProfile cp) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(14), dp(8), dp(14), dp(4));
+
+        StringBuilder info = new StringBuilder();
+        info.append("UID: ").append(cp.formattedUid()).append("\n");
+        info.append("ATQA: ").append(cp.atqaHex).append(" · SAK: ").append(cp.sakHex).append("\n");
+        info.append("协议: ").append(cp.techSummary);
+        if (!cp.sector0Hex.isEmpty()) {
+            info.append("\n扇区0/页0(明文): ").append(cp.sector0Hex);
+        } else if (cp.techSummary.contains("MifareClassic")) {
+            info.append("\n说明: 扇区 0 非默认密钥加密；本机支持 THN31 卡号 UID 模拟或写入 CUID 空白卡，Android 标准 HCE 仅支持 ISO-DEP APDU。");
+        }
+        if (!cp.ndefText.isEmpty()) {
+            info.append("\nNDEF 内容: ").append(cp.ndefText);
+        }
+        TextView detail = makeSub(info.toString());
+        detail.setTextColor(0xFFB3E5FC);
+        box.addView(detail);
+        addSpacer(box, 8);
+
+        EditText nameEt = new EditText(this);
+        nameEt.setText(cp.name);
+        nameEt.setHint("输入卡片名称（如 小区门禁）");
+        nameEt.setSingleLine(true);
+        box.addView(nameEt);
+
+        new AlertDialog.Builder(this)
+            .setTitle("已读取卡片信息")
+            .setView(box)
+            .setPositiveButton("保存卡片", (d, w) -> {
+                String n = nameEt.getText() == null ? "" : nameEt.getText().toString().trim();
+                if (!n.isEmpty()) cp.name = n;
+                List<NfcCardStore.CardProfile> list = NfcCardStore.loadAll(this);
+                list.add(0, cp);
+                NfcCardStore.saveAll(this, list);
+                renderNfcCardsList();
+                Toast.makeText(this, "已保存「" + cp.name + "」", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("放弃", null)
+            .show();
+    }
+
+    private void openNfcCardOptionsDialog(final NfcCardStore.CardProfile cp) {
+        String[] items = {
+            "设为当前模拟门禁卡 (THN31 UID + HCE)",
+            "写入空白 CUID/FUID 门禁卡 (Block 0)...",
+            "重命名卡片...",
+            "删除卡片"
+        };
+        new AlertDialog.Builder(this)
+            .setTitle(cp.name + " (" + cp.uidHex + ")")
+            .setItems(items, (d, which) -> {
+                if (which == 0) {
+                    activateNfcCard(cp);
+                } else if (which == 1) {
+                    openWriteCuidCardDialog(cp);
+                } else if (which == 2) {
+                    EditText et = new EditText(this);
+                    et.setText(cp.name);
+                    et.setSingleLine(true);
+                    LinearLayout bx = new LinearLayout(this);
+                    bx.setPadding(dp(16), dp(8), dp(16), dp(4));
+                    bx.addView(et, new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                    new AlertDialog.Builder(this)
+                        .setTitle("重命名门禁卡")
+                        .setView(bx)
+                        .setPositiveButton("保存", (dd, ww) -> {
+                            String nn = et.getText() == null ? "" : et.getText().toString().trim();
+                            if (!nn.isEmpty()) {
+                                List<NfcCardStore.CardProfile> all = NfcCardStore.loadAll(this);
+                                for (NfcCardStore.CardProfile item : all) {
+                                    if (item.id.equals(cp.id)) item.name = nn;
+                                }
+                                NfcCardStore.saveAll(this, all);
+                                renderNfcCardsList();
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+                } else if (which == 3) {
+                    List<NfcCardStore.CardProfile> all = NfcCardStore.loadAll(this);
+                    all.removeIf(item -> item.id.equals(cp.id));
+                    NfcCardStore.saveAll(this, all);
+                    if (cp.id.equals(Prefs.getActiveNfcCardId(this))) {
+                        stopNfcEmulation();
+                    } else {
+                        renderNfcCardsList();
+                    }
+                }
+            })
+            .setNegativeButton("关闭", null)
+            .show();
+    }
+
+    private void openNfcWriteMenuDialog() {
+        List<NfcCardStore.CardProfile> list = NfcCardStore.loadAll(this);
+        String[] opts = new String[]{
+            "写已保存门禁卡 UID 到空白 CUID/FUID 卡...",
+            "写 NDEF 文本 / Deep Link 到空白 NFC 标签..."
+        };
+        new AlertDialog.Builder(this)
+            .setTitle("写卡 / 写标签")
+            .setItems(opts, (d, which) -> {
+                if (which == 0) {
+                    if (list.isEmpty()) {
+                        Toast.makeText(this, "请先「读卡建档」再写入 CUID 卡", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String[] names = new String[list.size()];
+                    for (int i = 0; i < list.size(); i++) {
+                        names[i] = list.get(i).name + " (" + list.get(i).uidHex + ")";
+                    }
+                    new AlertDialog.Builder(this)
+                        .setTitle("选择要写入的门禁卡档案")
+                        .setItems(names, (dd, idx) -> openWriteCuidCardDialog(list.get(idx)))
+                        .setNegativeButton("取消", null)
+                        .show();
+                } else {
+                    openWriteNdefTagDialog();
+                }
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void openWriteCuidCardDialog(final NfcCardStore.CardProfile cp) {
+        if (nfcAdapter == null || !nfcAdapter.isEnabled()) {
+            Toast.makeText(this, "请先开启系统 NFC", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        TextView msg = makeSub("即将把「" + cp.name + "」UID (" + cp.uidHex + ") + BCC 校验写入空白 MIFARE CUID/FUID 卡 Block 0。\n\n请将空白 CUID 卡贴在手机背面...");
+        msg.setTextColor(Color.WHITE);
+        msg.setPadding(dp(16), dp(12), dp(16), dp(8));
+
+        AlertDialog dlg = new AlertDialog.Builder(this)
+            .setTitle("写入 CUID 空白卡")
+            .setView(msg)
+            .setNegativeButton("取消", (d, w) -> stopForegroundNfcReader())
+            .create();
+        dlg.setOnDismissListener(d -> stopForegroundNfcReader());
+
+        startForegroundNfcReader((Tag tag) -> {
+            final String res = NfcCardStore.writeUidToCuidCard(tag, cp);
+            handler.post(() -> {
+                stopForegroundNfcReader();
+                if (dlg.isShowing()) dlg.dismiss();
+                Toast.makeText(this, "OK".equals(res) ? "写入 CUID 成功！" : res, Toast.LENGTH_LONG).show();
+            });
+        });
+        dlg.show();
+    }
+
+    private void openWriteNdefTagDialog() {
+        if (nfcAdapter == null || !nfcAdapter.isEnabled()) {
+            Toast.makeText(this, "请先开启系统 NFC", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        EditText input = new EditText(this);
+        input.setHint("输入文本或链接（如 https://... 或 alipays://...）");
+        input.setSingleLine(true);
+        LinearLayout bx = new LinearLayout(this);
+        bx.setPadding(dp(16), dp(10), dp(16), dp(4));
+        bx.addView(input, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        new AlertDialog.Builder(this)
+            .setTitle("写入 NDEF 标签")
+            .setView(bx)
+            .setPositiveButton("贴卡写入", (d, w) -> {
+                String txt = input.getText() == null ? "" : input.getText().toString().trim();
+                if (txt.isEmpty()) return;
+                TextView msg = makeSub("请将可写 NDEF 空白标签贴在手机背面...\n内容: " + txt);
+                msg.setTextColor(Color.WHITE);
+                msg.setPadding(dp(16), dp(12), dp(16), dp(8));
+                AlertDialog wDlg = new AlertDialog.Builder(this)
+                    .setTitle("等待贴卡写入 NDEF")
+                    .setView(msg)
+                    .setNegativeButton("取消", (dd, ww) -> stopForegroundNfcReader())
+                    .create();
+                wDlg.setOnDismissListener(dd -> stopForegroundNfcReader());
+                startForegroundNfcReader((Tag tag) -> {
+                    final String res = NfcCardStore.writeNdefToTag(tag, txt);
+                    handler.post(() -> {
+                        stopForegroundNfcReader();
+                        if (wDlg.isShowing()) wDlg.dismiss();
+                        Toast.makeText(this, "OK".equals(res) ? "NDEF 写入成功！" : res, Toast.LENGTH_LONG).show();
+                    });
+                });
+                wDlg.show();
+            })
+            .setNegativeButton("取消", null)
+            .show();
+    }
+
+    private void updateHapticButtons() {
+        int bestIdx = 2; // Crisp 24ms fallback highlight if custom value
+        if (curHapticMs <= 0) bestIdx = 0;
+        else if (curHapticMs <= 18) bestIdx = 1;
+        else if (curHapticMs <= 29) bestIdx = 2;
+        else bestIdx = 3;
+        for (int i = 0; i < hapticBtns.length; i++) {
+            boolean active = (i == bestIdx);
+            hapticBtns[i].setBackground(pillBg(active ? 0xFF1565C0 : 0xFF242B3A));
+            hapticBtns[i].setTextColor(active ? Color.WHITE : 0xFFB0BEC5);
+            hapticBtns[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        }
+    }
+
+    private void updateLedThrottleLabel() {
+        if ("SAVER".equals(curLedThrottle)) {
+            ledStatusSub.setText("省电保护生效中（已降为低功耗呼吸）");
+            ledStatusSub.setTextColor(0xFFFFE082);
+        } else if ("LOW_OFF".equals(curLedThrottle)) {
+            ledStatusSub.setText("电量 ≤15% 已自动关闭灯带保护电池");
+            ledStatusSub.setTextColor(0xFFFFAB91);
+        } else {
+            ledStatusSub.setText("单色白光双通道灯带");
+            ledStatusSub.setTextColor(0xFF9AA5B8);
+        }
     }
 
     private void updateModeButtons() {
@@ -406,29 +1206,36 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
     }
 
     private void refreshKeyStatus(boolean syncConfig) {
-        LedBeltClient.getKeyStatusAsync(st -> {
+        LedBeltClient.getKeyStatusAsync(this, st -> {
             updateDaemonBadge(st.daemonOk);
             if (!st.daemonOk) return;
+            curLedThrottle = st.ledThrottleState;
+            updateLedThrottleLabel();
             if (syncConfig) {
                 updatingUi = true;
                 curShort = st.shortAction;
                 curDouble = st.doubleAction;
                 curLong = st.longAction;
                 curWake = st.wakeOnPress;
+                curHapticMs = st.capHapticMs;
+                curLedGuard = st.ledBatteryGuard;
                 wakeSwitch.setChecked(curWake);
+                ledGuardSwitch.setChecked(curLedGuard);
+                ledSwitch.setChecked(Prefs.isLedOn(this));
                 updateKeyLabels();
+                updateHapticButtons();
                 updatingUi = false;
             }
             if (st.watchedDevices != null && !"none".equals(st.watchedDevices)) {
-                keyHwInfo.setText("已挂载输入: " + st.watchedDevices + " (键值 249/250)");
+                keyHwInfo.setText("已挂载: " + st.watchedDevices + " (键值 249/250)");
             }
             if (st.pressCount > 0 && st.lastScancode > 0) {
                 String gText = "SHORT".equals(st.lastGesture) ? "单击"
                     : "DOUBLE".equals(st.lastGesture) ? "双击"
                     : "LONG".equals(st.lastGesture) ? "长按" : st.lastGesture;
                 keyLiveReadout.setText(String.format(Locale.US,
-                    "已读取按键: %s · scancode %d (0x%02X) · %s (#%d)",
-                    st.lastDevice, st.lastScancode, st.lastScancode, gText, st.pressCount));
+                    "已读取: %s · code %d · %s (#%d)",
+                    st.lastDevice, st.lastScancode, gText, st.pressCount));
                 keyLiveReadout.setTextColor(0xFFB9F6CA);
                 keyLiveReadout.setBackground(pillBg(0xFF163322));
             }
@@ -460,6 +1267,10 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
             case "MEDIA_PLAY_PAUSE": return "媒体播放 / 暂停";
             case "MEDIA_NEXT": return "媒体下一曲";
             case "RINGER_CYCLE": return "响铃 / 振动切换";
+            case "NFC_TOGGLE": return "开关 NFC";
+            case "NFC_HUB": return "打开 NFC 门禁/卡包";
+            case "USB_TOGGLE": return "切换 USB 模式 (仅充电 / MTP)";
+            case "ALIPAY_SCAN": return "支付宝 · 扫一扫";
             case "WECHAT_SCAN": return "微信 · 扫一扫";
             case "URI:alipays://platformapi/startapp?appId=10000007": return "支付宝 · 扫一扫";
             case "URI:alipays://platformapi/startapp?appId=20000056": return "支付宝 · 付款码";
@@ -573,6 +1384,9 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         final List<ActionOption> opts = new ArrayList<>();
         opts.add(new ActionOption("开关后置手电筒", "支持息屏直接盲按开关", "TORCH"));
         opts.add(new ActionOption("开关背部白光灯带", "支持息屏直接盲按开关", "LEDBELT"));
+        opts.add(new ActionOption("开关 NFC (息屏可用)", "快速启停 NFC 门禁与贴一贴", "NFC_TOGGLE"));
+        opts.add(new ActionOption("打开 NFC 门禁/卡包中心", "一键进入 Jelly Star 门禁模拟与读卡面板", "NFC_HUB"));
+        opts.add(new ActionOption("切换 USB 模式 (仅充电 / 文件传输)", "一键在仅充电与 MTP 文件传输间切换", "USB_TOGGLE"));
         opts.add(new ActionOption("立即截屏", "亮屏时触发系统截屏", "SCREENSHOT"));
         opts.add(new ActionOption("媒体播放 / 暂停", "支持息屏盲按控制音乐/播客", "MEDIA_PLAY_PAUSE"));
         opts.add(new ActionOption("媒体下一曲", "支持息屏盲按切歌", "MEDIA_NEXT"));
@@ -648,7 +1462,7 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
             this, android.R.layout.simple_list_item_1, filtered);
         lv.setAdapter(adapter);
         box.addView(lv, new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, dp(330)));
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -852,28 +1666,30 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(9), dp(10), dp(9));
+        row.setPadding(dp(9), dp(7), dp(9), dp(7));
         row.setBackground(pillBg(0xFF242B3A));
         row.setOnClickListener(v -> onClick.run());
 
         TextView left = new TextView(this);
         left.setText(label);
         left.setTextColor(Color.WHITE);
-        left.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        left.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         left.setTypeface(null, Typeface.BOLD);
-        row.addView(left, new LinearLayout.LayoutParams(dp(44), ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(left, new LinearLayout.LayoutParams(dp(38), ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView val = new TextView(this);
         val.setText("...");
         val.setTextColor(0xFFB3E5FC);
         val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         val.setSingleLine(true);
+        val.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView arrow = new TextView(this);
         arrow.setText("修改 ›");
         arrow.setTextColor(0xFF90A4AE);
-        arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        arrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        arrow.setPadding(dp(4), 0, 0, 0);
         row.addView(arrow);
 
         parent.addView(row);
@@ -882,11 +1698,11 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
 
     private void updateDaemonBadge(boolean ok) {
         if (ok) {
-            statusBadge.setText("硬件服务正常");
+            statusBadge.setText("服务正常");
             statusBadge.setTextColor(0xFFB9F6CA);
             statusBadge.setBackground(pillBg(0xFF1B5E20));
         } else {
-            statusBadge.setText("硬件服务未连");
+            statusBadge.setText("服务未连");
             statusBadge.setTextColor(0xFFFFCCBC);
             statusBadge.setBackground(pillBg(0xFFBF360C));
         }
@@ -901,20 +1717,22 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         TextView btn = new TextView(this);
         btn.setText(text);
         btn.setGravity(Gravity.CENTER);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        btn.setSingleLine(true);
+        btn.setEllipsize(TextUtils.TruncateAt.END);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         btn.setTextColor(textColor);
         btn.setBackground(pillBg(bgColor));
-        btn.setPadding(dp(6), dp(8), dp(6), dp(8));
+        btn.setPadding(dp(4), dp(7), dp(4), dp(7));
         return btn;
     }
 
     private LinearLayout makeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        card.setPadding(dp(10), dp(10), dp(10), dp(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFF1B202C);
-        bg.setCornerRadius(dp(14));
+        bg.setCornerRadius(dp(12));
         card.setBackground(bg);
         return card;
     }
@@ -922,7 +1740,7 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
     private GradientDrawable pillBg(int color) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
-        d.setCornerRadius(dp(10));
+        d.setCornerRadius(dp(8));
         return d;
     }
 
@@ -930,7 +1748,7 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setTypeface(null, Typeface.BOLD);
         return tv;
     }
@@ -939,7 +1757,7 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextColor(0xFF9AA5B8);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         return tv;
     }
 

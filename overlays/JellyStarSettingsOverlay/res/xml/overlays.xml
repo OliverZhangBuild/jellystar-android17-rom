@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<overlay>
+    <item target="dimen/homepage_preference_min_height" value="@dimen/homepage_preference_min_height" />
+    <item target="dimen/homepage_preference_text_padding_start" value="@dimen/homepage_preference_text_padding_start" />
+    <item target="dimen/homepage_preference_text_padding_start_expressive" value="@dimen/homepage_preference_text_padding_start_expressive" />
+    <item target="dimen/m3_comp_app_bar_large_container_height" value="@dimen/m3_comp_app_bar_large_container_height" />
+    <item target="dimen/settingslib_min_switch_bar_height" value="@dimen/settingslib_min_switch_bar_height" />
+    <item target="dimen/settingslib_toolbar_layout_height" value="@dimen/settingslib_toolbar_layout_height" />
+    <item target="layout/card_preference_icon_frame" value="@layout/card_preference_icon_frame" />
+    <item target="layout/homepage_preference" value="@layout/homepage_preference" />
+    <item target="layout/homepage_preference_expressive" value="@layout/homepage_preference_expressive" />
+    <item target="layout/image_frame" value="@layout/image_frame" />
+    <item target="layout/settingslib_expressive_bullet_icon_frame" value="@layout/settingslib_expressive_bullet_icon_frame" />
+    <item target="layout/settingslib_expressive_preference" value="@layout/settingslib_expressive_preference" />
+    <item target="layout/settingslib_expressive_preference_icon_frame" value="@layout/settingslib_expressive_preference_icon_frame" />
+    <item target="layout/settingslib_icon_frame" value="@layout/settingslib_icon_frame" />
+    <item target="layout/settingslib_preference_frame" value="@layout/settingslib_preference_frame" />
+    <item target="style/ExpressivePreferenceCategoryRootLayoutStyle" value="@style/ExpressivePreferenceCategoryRootLayoutStyle" />
+    <item target="style/ExpressivePreferenceIconFrameStyle" value="@style/ExpressivePreferenceIconFrameStyle" />
+    <item target="style/ExpressivePreferenceIconStyle" value="@style/ExpressivePreferenceIconStyle" />
+    <item target="style/ExpressivePreferenceRootLayoutStyle" value="@style/ExpressivePreferenceRootLayoutStyle" />
+    <item target="style/ExpressivePreferenceTextFrameStyle" value="@style/ExpressivePreferenceTextFrameStyle" />
+    <item target="style/ExpressiveSelectorWithWidgetPreferenceIconStyle" value="@style/ExpressiveSelectorWithWidgetPreferenceIconStyle" />
+    <item target="style/ExpressiveSelectorWithWidgetPreferenceRootLayoutStyle" value="@style/ExpressiveSelectorWithWidgetPreferenceRootLayoutStyle" />
+    <item target="style/ExpressiveSelectorWithWidgetPreferenceTextContainerStyle" value="@style/ExpressiveSelectorWithWidgetPreferenceTextContainerStyle" />
+</overlay>

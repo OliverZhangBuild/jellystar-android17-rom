@@ -14,6 +14,9 @@ public class ToggleReceiver extends BroadcastReceiver {
     public static final String ACTION_TORCH_ON = "com.jellystar.lights.ACTION_TORCH_ON";
     public static final String ACTION_TORCH_OFF = "com.jellystar.lights.ACTION_TORCH_OFF";
     public static final String ACTION_CYCLE_RINGER = "com.jellystar.lights.ACTION_CYCLE_RINGER";
+    public static final String ACTION_TOGGLE_NFC = "com.jellystar.lights.ACTION_TOGGLE_NFC";
+    public static final String ACTION_TOGGLE_USB = "com.jellystar.lights.ACTION_TOGGLE_USB";
+    public static final String ACTION_TOGGLE_EDNOVAS = "com.jellystar.lights.ACTION_TOGGLE_EDNOVAS";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -32,6 +35,23 @@ public class ToggleReceiver extends BroadcastReceiver {
                 break;
             case ACTION_TOGGLE_TORCH:
                 TorchManager.toggleAsync(context, pr::finish);
+                break;
+            case ACTION_TOGGLE_NFC:
+                LedBeltClient.toggleNfcAsync(context, ok -> pr.finish());
+                break;
+            case ACTION_TOGGLE_USB:
+                LedBeltClient.toggleUsbModeAsync(context, (ok, isMtp) -> {
+                    if (ok) {
+                        Toast.makeText(context,
+                            isMtp ? "USB 模式：文件传输 (MTP)" : "USB 模式：仅充电",
+                            Toast.LENGTH_SHORT).show();
+                    }
+                    pr.finish();
+                });
+                break;
+            case ACTION_TOGGLE_EDNOVAS:
+                boolean stop = intent.getBooleanExtra("disconnect", false);
+                LedBeltClient.toggleEdnovasAsync(context, stop, ok -> pr.finish());
                 break;
             case ACTION_TORCH_ON:
                 TorchManager.setTorchAsync(context, true, pr::finish);

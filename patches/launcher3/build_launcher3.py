@@ -1,4 +1,13 @@
 #!/usr/bin/env python3
+"""
+Build patched Launcher3QuickStep.apk for Unihertz Jelly Star:
+  - Hides gesture pill & virtual 3-button navigation bar (TaskbarDragLayer, StashedHandleView, NearestTouchFrame)
+  - Replaces Overview Screenshot button with Clear All & disables far-left scroll-to-clear button
+  - Zeros TaskbarStashController.getContentHeightToReportToApps() -> 0 (eliminates wasted bottom inset)
+  - V12.3: Dynamically syncs Recents / Overview scrim background color with Mako Launcher's active theme
+    via Settings.Global "jellystar_recents_bg" (fallback to stock overviewScrimColor when 0/unset).
+"""
+import argparse
 import hashlib
 import os
 import struct
@@ -7,14 +16,153 @@ import tempfile
 import zipfile
 import zlib
 
-SRC_APK = os.environ.get("WORK_DIR", ".") + "/pulled/Launcher3QuickStep.apk"
-OUT_APK = os.environ.get("WORK_DIR", ".") + "/build/patched_files/Launcher3QuickStep.apk"
+DEFAULT_WORK_ROOT = "/home/oz/jellystar_work" if os.path.isdir("/home/oz/jellystar_work") else "."
+WORK_ROOT = os.environ.get("WORK_DIR", DEFAULT_WORK_ROOT)
+SDK_ROOT = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk"))
+
+ap = argparse.ArgumentParser(description="Build patched Launcher3QuickStep.apk")
+ap.add_argument("--src", default=os.environ.get("SRC_APK", os.path.join(WORK_ROOT, "pulled/Launcher3QuickStep.apk")),
+                help="Original unpatched Launcher3QuickStep.apk")
+ap.add_argument("--out", default=None, help="Explicit output APK path")
+ap.add_argument("--out-dir", default=os.environ.get("OUT_DIR"),
+                help="Output directory for Launcher3QuickStep.apk")
+ap.add_argument("--keystore", default=os.environ.get("KEYSTORE", os.path.join(WORK_ROOT, "lights_app/jellystar_lights.jks")))
+ap.add_argument("--ks-alias", default=os.environ.get("KEY_ALIAS", "jellystar"))
+ap.add_argument("--ks-pass", default=os.environ.get("KEYSTORE_PASS", "jellystar123"))
+ARGS = ap.parse_args()
+
+SRC_APK = ARGS.src
+OUT_APK = ARGS.out or os.path.join(
+    ARGS.out_dir or os.path.join(WORK_ROOT, "build/patched_files"),
+    "Launcher3QuickStep.apk",
+)
 JAVA = "/usr/lib/jvm/java-27-openjdk/bin/java"
-APKSIGNER = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/lib/apksigner.jar"
-ZIPALIGN = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/zipalign"
-AAPT2 = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/aapt2"
-DEXDUMP = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/dexdump"
-KEYSTORE = os.environ.get("WORK_DIR", ".") + "/lights_app/release.jks"
+JAVAC = "/usr/lib/jvm/java-27-openjdk/bin/javac"
+ANDROID_JAR = os.path.join(SDK_ROOT, "platforms/android-34/android.jar")
+D8 = os.path.join(SDK_ROOT, "build-tools/36.0.0/d8")
+APKSIGNER = os.path.join(SDK_ROOT, "build-tools/36.0.0/lib/apksigner.jar")
+ZIPALIGN = os.path.join(SDK_ROOT, "build-tools/36.0.0/zipalign")
+AAPT2 = os.path.join(SDK_ROOT, "build-tools/36.0.0/aapt2")
+DEXDUMP = os.path.join(SDK_ROOT, "build-tools/36.0.0/dexdump")
+KEYSTORE = ARGS.keystore
+
+RECENTS_THEME_HELPER_JAVA = """package com.jellystar.recents;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.res.TypedArray;
+import android.database.ContentObserver;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+
+public final class RecentsThemeHelper {
+    private static final String KEY_RECENTS_BG = "jellystar_recents_bg";
+    private static final Object LOCK = new Object();
+    private static volatile boolean sObserverRegistered;
+    private static volatile int sCachedCustomBg;
+    private static volatile CachedFallback sCachedFallback;
+
+    private static final class CachedFallback {
+        final int attrId;
+        final int uiMode;
+        final int color;
+
+        CachedFallback(int attrId, int uiMode, int color) {
+            this.attrId = attrId;
+            this.uiMode = uiMode;
+            this.color = color;
+        }
+    }
+
+    public static int getScrimBgColor(Context context, boolean hasScrim, int attrId) {
+        if (!hasScrim) {
+            return 0;
+        }
+        return getAttrOrCustomBg(context, attrId);
+    }
+
+    public static int getAttrOrCustomBg(Context context, int attrId) {
+        int bg;
+        if (sObserverRegistered) {
+            bg = sCachedCustomBg;
+        } else {
+            bg = initAndRead(context);
+        }
+        if (bg != 0) {
+            return bg;
+        }
+        return getCachedFallbackColor(context, attrId);
+    }
+
+    private static int initAndRead(Context context) {
+        synchronized (LOCK) {
+            if (sObserverRegistered) {
+                return sCachedCustomBg;
+            }
+            Context appCtx = context.getApplicationContext();
+            if (appCtx == null) {
+                appCtx = context;
+            }
+            final ContentResolver cr = appCtx.getContentResolver();
+            try {
+                Uri uri = Settings.Global.getUriFor(KEY_RECENTS_BG);
+                if (uri != null) {
+                    ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
+                        @Override
+                        public void onChange(boolean selfChange) {
+                            sCachedCustomBg = readGlobalBg(cr);
+                        }
+                    };
+                    cr.registerContentObserver(uri, false, observer);
+                    // Read after registration so updates racing init are never missed.
+                    int initial = readGlobalBg(cr);
+                    sCachedCustomBg = initial;
+                    sObserverRegistered = true;
+                    return initial;
+                }
+            } catch (Throwable ignored) {
+            }
+            int fallbackRead = readGlobalBg(cr);
+            sCachedCustomBg = fallbackRead;
+            return fallbackRead;
+        }
+    }
+
+    private static int readGlobalBg(ContentResolver cr) {
+        try {
+            return Settings.Global.getInt(cr, KEY_RECENTS_BG, 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static int getCachedFallbackColor(Context context, int attrId) {
+        int uiMode = 0;
+        try {
+            uiMode = context.getResources().getConfiguration().uiMode;
+        } catch (Throwable ignored) {
+        }
+        CachedFallback cached = sCachedFallback;
+        if (cached != null && cached.attrId == attrId && cached.uiMode == uiMode) {
+            return cached.color;
+        }
+        int color = 0;
+        TypedArray ta = null;
+        try {
+            ta = context.obtainStyledAttributes(new int[] { attrId });
+            color = ta.getColor(0, 0);
+        } finally {
+            if (ta != null) {
+                ta.recycle();
+            }
+        }
+        sCachedFallback = new CachedFallback(attrId, uiMode, color);
+        return color;
+    }
+}
+"""
 
 
 def read_uleb128(buf, pos):
@@ -118,7 +266,7 @@ axml = axml.replace(old_str_id, new_str_id).replace(old_icon_id, null_res_id)
 patched_axml = bytes(axml)
 print("Patched res/layout/overview_actions_container.xml (action_screenshot -> recents_clear_all, icon -> @null)")
 
-# --- 2. Patch classes2.dex in-place ---
+# --- 2. Patch classes2.dex in-place for V11/V12 nav, clear-all, and zero-inset wins ---
 dp = DexParser(entry_map["classes2.dex"])
 
 m_set_bg = dp.methods["Landroid/view/View;->setBackgroundColor(I)V"]
@@ -302,9 +450,101 @@ struct.pack_into("<HHHHII", dp.dex, coff, regs, ins, 0, 0, 0, isz)
 struct.pack_into(f"<{isz}H", dp.dex, coff + 16, *([0x0012, 0x000F] + [0x0000] * (isz - 2)))
 print("Patched TaskbarStashController.getContentHeightToReportToApps -> return 0 (zero bottom inset)")
 
-patched_dex2 = dp.finalize()
+mid_dex2 = dp.finalize()
 
+os.makedirs(os.path.dirname(os.path.abspath(OUT_APK)), exist_ok=True)
 with tempfile.TemporaryDirectory() as td:
+    # --- 3. Compile RecentsThemeHelper & merge into classes2.dex via d8 ---
+    src_dir = os.path.join(td, "src/com/jellystar/recents")
+    cls_dir = os.path.join(td, "cls")
+    d8_out = os.path.join(td, "d8_out")
+    os.makedirs(src_dir, exist_ok=True)
+    os.makedirs(cls_dir, exist_ok=True)
+    os.makedirs(d8_out, exist_ok=True)
+
+    helper_java = os.path.join(src_dir, "RecentsThemeHelper.java")
+    with open(helper_java, "w", encoding="utf-8") as f:
+        f.write(RECENTS_THEME_HELPER_JAVA)
+
+    subprocess.check_call([JAVAC, "--release", "11", "-Xlint:all", "-cp", ANDROID_JAR, "-d", cls_dir, helper_java])
+
+    mid_dex_path = os.path.join(td, "mid_classes2.dex")
+    with open(mid_dex_path, "wb") as f:
+        f.write(mid_dex2)
+
+    helper_pkg_dir = os.path.join(cls_dir, "com/jellystar/recents")
+    helper_classes = sorted(
+        os.path.join(helper_pkg_dir, fn)
+        for fn in os.listdir(helper_pkg_dir)
+        if fn.endswith(".class")
+    )
+    assert len(helper_classes) >= 3, f"Expected RecentsThemeHelper + inner classes, got {helper_classes}"
+    d8_env = os.environ.copy()
+    d8_env["PATH"] = os.path.dirname(JAVA) + ":" + d8_env.get("PATH", "")
+    subprocess.check_call([
+        D8, "--release", "--min-api", "34",
+        "--lib", ANDROID_JAR,
+        "--output", d8_out,
+        mid_dex_path,
+        *helper_classes,
+    ], env=d8_env)
+    assert not os.path.exists(os.path.join(d8_out, "classes2.dex")), "Unexpected dex overflow from d8 merge"
+
+    with open(os.path.join(d8_out, "classes.dex"), "rb") as f:
+        dp2 = DexParser(f.read())
+
+    # --- 4. Patch RecentsState.getScrimColor & OverviewState.getWorkspaceScrimColor ---
+    t_scrim_colors = dp2.type_to_idx["Lcom/android/launcher3/views/ScrimColors;"]
+    m_scrim_init = dp2.methods["Lcom/android/launcher3/views/ScrimColors;-><init>(II)V"]
+    m_has_flag = dp2.methods["Lcom/android/quickstep/fallback/RecentsState;->hasFlag(I)Z"]
+    f_flag_scrim = dp2.fields["Lcom/android/quickstep/fallback/RecentsState;->FLAG_SCRIM:I"]
+    f_overview_scrim_attr = dp2.fields["Lcom/android/launcher3/R$attr;->overviewScrimColor:I"]
+    m_helper_scrim = dp2.methods["Lcom/jellystar/recents/RecentsThemeHelper;->getScrimBgColor(Landroid/content/Context;ZI)I"]
+    m_helper_attr = dp2.methods["Lcom/jellystar/recents/RecentsThemeHelper;->getAttrOrCustomBg(Landroid/content/Context;I)I"]
+
+    # C1. RecentsState.getScrimColor(Context)ScrimColors -> honor FLAG_SCRIM + read Settings.Global jellystar_recents_bg
+    coff = dp2.code_offs["Lcom/android/quickstep/fallback/RecentsState;->getScrimColor(Landroid/content/Context;)Lcom/android/launcher3/views/ScrimColors;"]
+    regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp2.dex, coff)
+    assert tries == 0 and isz >= 19 and regs == 4 and ins == 2
+    recents_scrim_insns = [
+        0x0022, t_scrim_colors,          # 0000: new-instance v0, ScrimColors
+        0x0160, f_flag_scrim,            # 0002: sget v1, RecentsState.FLAG_SCRIM
+        0x206E, m_has_flag, 0x0012,      # 0004: invoke-virtual {v2, v1}, RecentsState.hasFlag(I)Z
+        0x010A,                          # 0007: move-result v1
+        0x0260, f_overview_scrim_attr,   # 0008: sget v2, R$attr.overviewScrimColor
+        0x3071, m_helper_scrim, 0x0213,  # 000a: invoke-static {v3, v1, v2}, RecentsThemeHelper.getScrimBgColor(Context, Z, I)I
+        0x020A,                          # 000d: move-result v2
+        0x0112,                          # 000e: const/4 v1, 0
+        0x3070, m_scrim_init, 0x0120,    # 000f: invoke-direct {v0, v2, v1}, ScrimColors.<init>(II)V
+        0x0011,                          # 0012: return-object v0
+    ]
+    assert len(recents_scrim_insns) == 19
+    recents_scrim_insns += [0x0000] * (isz - len(recents_scrim_insns))
+    struct.pack_into("<HHHHII", dp2.dex, coff, regs, ins, max(outs, 3), 0, 0, isz)
+    struct.pack_into(f"<{isz}H", dp2.dex, coff + 16, *recents_scrim_insns)
+    print("Patched RecentsState.getScrimColor -> Settings.Global jellystar_recents_bg")
+
+    # C2. OverviewState.getWorkspaceScrimColor(Launcher)ScrimColors -> read Settings.Global jellystar_recents_bg
+    coff = dp2.code_offs["Lcom/android/launcher3/uioverrides/states/OverviewState;->getWorkspaceScrimColor(Lcom/android/launcher3/Launcher;)Lcom/android/launcher3/views/ScrimColors;"]
+    regs, ins, outs, tries, _, isz = struct.unpack_from("<HHHHII", dp2.dex, coff)
+    assert tries == 0 and isz >= 13 and regs == 3 and ins == 2
+    overview_scrim_insns = [
+        0x0060, f_overview_scrim_attr,   # 0000: sget v0, R$attr.overviewScrimColor
+        0x2071, m_helper_attr, 0x0002,   # 0002: invoke-static {v2, v0}, RecentsThemeHelper.getAttrOrCustomBg(Context, I)I
+        0x020A,                          # 0005: move-result v2
+        0x0122, t_scrim_colors,          # 0006: new-instance v1, ScrimColors
+        0x0012,                          # 0008: const/4 v0, 0
+        0x3070, m_scrim_init, 0x0021,    # 0009: invoke-direct {v1, v2, v0}, ScrimColors.<init>(II)V
+        0x0111,                          # 000c: return-object v1
+    ]
+    assert len(overview_scrim_insns) == 13
+    overview_scrim_insns += [0x0000] * (isz - len(overview_scrim_insns))
+    struct.pack_into("<HHHHII", dp2.dex, coff, regs, ins, max(outs, 3), 0, 0, isz)
+    struct.pack_into(f"<{isz}H", dp2.dex, coff + 16, *overview_scrim_insns)
+    print("Patched OverviewState.getWorkspaceScrimColor -> Settings.Global jellystar_recents_bg")
+
+    patched_dex2 = dp2.finalize()
+
     dex2_tmp = os.path.join(td, "classes2.dex")
     with open(dex2_tmp, "wb") as f:
         f.write(patched_dex2)
@@ -313,8 +553,12 @@ with tempfile.TemporaryDirectory() as td:
     for check_str in [
         "com.android.quickstep.views.OverviewActionsView.onClick:",
         "com.android.quickstep.views.RecentsView.setDisallowScrollToClearAll:",
+        "com.android.quickstep.fallback.RecentsState.getScrimColor:",
+        "com.android.launcher3.uioverrides.states.OverviewState.getWorkspaceScrimColor:",
+        "com.jellystar.recents.RecentsThemeHelper.getScrimBgColor:",
     ]:
         p = dump2.find(check_str)
+        assert p != -1, f"Missing {check_str} in final classes2.dex"
         nm = dump2.find("      catches", p)
         print(f"=== Verified dexdump: {check_str} ===")
         print(dump2[p:nm])
@@ -344,14 +588,14 @@ with tempfile.TemporaryDirectory() as td:
     subprocess.check_call([
         JAVA, "-jar", APKSIGNER, "sign",
         "--ks", KEYSTORE,
-        "--ks-key-alias", "jellystar",
-        "--ks-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
-        "--key-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
+        "--ks-key-alias", ARGS.ks_alias,
+        "--ks-pass", f"pass:{ARGS.ks_pass}",
+        "--key-pass", f"pass:{ARGS.ks_pass}",
         "--out", OUT_APK,
         aligned,
     ])
-    subprocess.check_call([JAVA, "-jar", APKSIGNER, "verify", OUT_APK])
+    subprocess.check_call([JAVA, "-jar", APKSIGNER, "verify", "--print-certs", OUT_APK])
     print("=== Verified aapt2 xmltree of patched overview_actions_container.xml ===")
     print(subprocess.check_output([AAPT2, "dump", "xmltree", OUT_APK, "--file", "res/layout/overview_actions_container.xml"], text=True))
 
-print("Successfully built patched Launcher3QuickStep.apk:", os.path.getsize(OUT_APK), "bytes")
+print("Successfully built patched Launcher3QuickStep.apk ->", OUT_APK, os.path.getsize(OUT_APK), "bytes")

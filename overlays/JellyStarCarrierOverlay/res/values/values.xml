@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- V11: Hide gesture pill, virtual 3-button bar, carrier labels, and empty-shade trophy -->
     <color name="navigation_bar_home_handle_dark_color">#00000000</color>
     <color name="navigation_bar_home_handle_light_color">#00000000</color>
     <dimen name="empty_shade_horizontal_padding">0dp</dimen>
@@ -18,4 +19,29 @@
     <string name="config_navBarLayoutHandle" translatable="false">space;space;space</string>
     <string name="config_navBarLayoutQuickstep" translatable="false">space;space;space</string>
     <string name="empty_shade_text" translatable="false"></string>
+
+    <!-- V12: 3.0-inch (480x854) Notification & Quick Settings shade vertical/horizontal compactness -->
+    <dimen name="common_tile_default_tile_height">60dp</dimen>
+    <dimen name="notification_bundle_header_height">48dp</dimen>
+    <dimen name="notification_children_collapsed_bottom_padding">10dp</dimen>
+    <dimen name="notification_panel_margin_bottom">16dp</dimen>
+    <dimen name="notification_section_divider_height">16dp</dimen>
+    <dimen name="notification_section_header_height">48dp</dimen>
+    <dimen name="notification_shade_content_margin_horizontal">10dp</dimen>
+    <dimen name="notification_side_paddings_dual">10dp</dimen>
+    <dimen name="notification_side_paddings_single">10dp</dimen>
+    <dimen name="notification_side_paddings_split">10dp</dimen>
+    <dimen name="qqs_layout_margin_top">8dp</dimen>
+    <dimen name="qqs_layout_padding_bottom">12dp</dimen>
+    <dimen name="qs_footer_actions_top_padding">4dp</dimen>
+    <dimen name="qs_footer_padding">12dp</dimen>
+    <dimen name="qs_panel_padding">12dp</dimen>
+    <dimen name="qs_tile_margin_horizontal">6dp</dimen>
+    <dimen name="qs_tile_margin_vertical">6dp</dimen>
+
+    <!-- V12.6/V12.8: Mali-G57 MC2 GPU efficiency (disable shade wallpaper blur & child notif shadow overdraw;
+         leave max/min blur radius dimens at stock so ro.surface_flinger.supports_background_blur=0 +
+         disable_window_blurs=1 cleanly forces solid-opaque fallback scrims with mDefaultScrimAlpha=1.0f) -->
+    <bool name="config_enableShadowOnChildNotifications">false</bool>
+    <bool name="config_supportBlurredWallpaper">false</bool>
 </resources>

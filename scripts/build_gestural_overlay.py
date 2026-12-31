@@ -4,100 +4,49 @@ Build zero-bottom-inset NavigationBarModeGesturalOverlay.apk for Unihertz Jelly 
 Zeros navigation_bar_height/landscape/width (0dp) so no app reserves wasted bottom space,
 while keeping navigation_bar_gesture_height (32dp) and config_backGestureInset (30dp) intact.
 """
+import argparse
 import os
+from pathlib import Path
 import shutil
 import subprocess
 
-WORK = os.environ.get("WORK_DIR", ".") + "/gestural_overlay"
-OUT_APK = os.environ.get("WORK_DIR", ".") + "/build/patched_files/NavigationBarModeGesturalOverlay.apk"
-AAPT2 = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/aapt2"
-ZIPALIGN = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/zipalign"
-JAVA = "/usr/lib/jvm/java-27-openjdk/bin/java"
-APKSIGNER = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk")) + "/build-tools/36.0.0/lib/apksigner.jar"
-FW_RES_APK = os.environ.get("WORK_DIR", ".") + "/threebutton_overlay/framework-res.apk"
-KEYSTORE = os.environ.get("WORK_DIR", ".") + "/lights_app/release.jks"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SRC_DIR = REPO_ROOT / "overlays" / "NavigationBarModeGesturalOverlay"
+DEFAULT_WORK_ROOT = "/home/oz/jellystar_work" if os.path.isdir("/home/oz/jellystar_work") else "."
+WORK_ROOT = os.environ.get("WORK_DIR", DEFAULT_WORK_ROOT)
+SDK_ROOT = os.environ.get("ANDROID_SDK_ROOT", os.path.expanduser("~/Android/Sdk"))
 
+ap = argparse.ArgumentParser(description="Build NavigationBarModeGesturalOverlay.apk")
+ap.add_argument("--out", default=None, help="Explicit output APK path")
+ap.add_argument("--out-dir", default=os.environ.get("OUT_DIR"),
+                help="Output directory for NavigationBarModeGesturalOverlay.apk")
+ap.add_argument("--fw-res", default=os.environ.get("FW_RES_APK"),
+                help="Path to target framework-res.apk")
+ap.add_argument("--keystore", default=os.environ.get("KEYSTORE", os.path.join(WORK_ROOT, "lights_app/jellystar_lights.jks")))
+ap.add_argument("--ks-alias", default=os.environ.get("KEY_ALIAS", "jellystar"))
+ap.add_argument("--ks-pass", default=os.environ.get("KEYSTORE_PASS", "jellystar123"))
+ARGS = ap.parse_args()
+
+OUT_APK = ARGS.out or os.path.join(
+    ARGS.out_dir or os.path.join(WORK_ROOT, "build/patched_files"),
+    "NavigationBarModeGesturalOverlay.apk",
+)
+FW_RES_APK = ARGS.fw_res or (
+    os.path.join(WORK_ROOT, "threebutton_overlay/framework-res.apk")
+    if os.path.exists(os.path.join(WORK_ROOT, "threebutton_overlay/framework-res.apk"))
+    else os.path.join(WORK_ROOT, "inspect/framework-res.apk")
+)
+
+AAPT2 = os.path.join(SDK_ROOT, "build-tools/36.0.0/aapt2")
+ZIPALIGN = os.path.join(SDK_ROOT, "build-tools/36.0.0/zipalign")
+JAVA = "/usr/lib/jvm/java-27-openjdk/bin/java"
+APKSIGNER = os.path.join(SDK_ROOT, "build-tools/36.0.0/lib/apksigner.jar")
+
+WORK = "/tmp/jellystar_build_gestural_overlay"
 if os.path.exists(WORK):
     shutil.rmtree(WORK)
-os.makedirs(os.path.join(WORK, "res/values"), exist_ok=True)
-os.makedirs(os.path.join(WORK, "res/values-land"), exist_ok=True)
-os.makedirs(os.path.join(WORK, "res/values-sw600dp"), exist_ok=True)
-os.makedirs(os.path.join(WORK, "res/xml"), exist_ok=True)
-
-with open(os.path.join(WORK, "AndroidManifest.xml"), "w") as f:
-    f.write("""<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.android.internal.systemui.navbar.gestural"
-    android:versionCode="2"
-    android:versionName="1.1">
-    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="37" />
-    <overlay
-        android:targetPackage="android"
-        android:resourcesMap="@xml/overlays"
-        android:category="com.android.internal.navigation_bar_mode"
-        android:priority="1" />
-    <application
-        android:label="@string/navigation_bar_mode_title"
-        android:hasCode="false" />
-</manifest>
-""")
-
-with open(os.path.join(WORK, "res/xml/overlays.xml"), "w") as f:
-    f.write("""<?xml version="1.0" encoding="utf-8"?>
-<overlay>
-    <item target="bool/config_allowSeamlessRotationDespiteNavBarMoving" value="@bool/config_allowSeamlessRotationDespiteNavBarMoving" />
-    <item target="bool/config_attachNavBarToAppDuringTransition" value="@bool/config_attachNavBarToAppDuringTransition" />
-    <item target="bool/config_imeDrawsImeNavBar" value="@bool/config_imeDrawsImeNavBar" />
-    <item target="bool/config_navBarAlwaysShowOnSideEdgeGesture" value="@bool/config_navBarAlwaysShowOnSideEdgeGesture" />
-    <item target="bool/config_navBarCanMove" value="@bool/config_navBarCanMove" />
-    <item target="bool/config_navBarNeedsScrim" value="@bool/config_navBarNeedsScrim" />
-    <item target="bool/config_navBarTapThrough" value="@bool/config_navBarTapThrough" />
-    <item target="dimen/config_backGestureInset" value="@dimen/config_backGestureInset" />
-    <item target="dimen/navigation_bar_frame_height" value="@dimen/navigation_bar_frame_height" />
-    <item target="dimen/navigation_bar_gesture_height" value="@dimen/navigation_bar_gesture_height" />
-    <item target="dimen/navigation_bar_height" value="@dimen/navigation_bar_height" />
-    <item target="dimen/navigation_bar_height_landscape" value="@dimen/navigation_bar_height_landscape" />
-    <item target="dimen/navigation_bar_width" value="@dimen/navigation_bar_width" />
-    <item target="integer/config_navBarInteractionMode" value="@integer/config_navBarInteractionMode" />
-    <item target="integer/config_navBarOpacityMode" value="@integer/config_navBarOpacityMode" />
-</overlay>
-""")
-
-with open(os.path.join(WORK, "res/values/values.xml"), "w") as f:
-    f.write("""<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <bool name="config_allowSeamlessRotationDespiteNavBarMoving">true</bool>
-    <bool name="config_attachNavBarToAppDuringTransition">true</bool>
-    <bool name="config_imeDrawsImeNavBar">true</bool>
-    <bool name="config_navBarAlwaysShowOnSideEdgeGesture">true</bool>
-    <bool name="config_navBarCanMove">false</bool>
-    <bool name="config_navBarNeedsScrim">false</bool>
-    <bool name="config_navBarTapThrough">true</bool>
-    <dimen name="config_backGestureInset">30dp</dimen>
-    <dimen name="navigation_bar_frame_height">48dp</dimen>
-    <dimen name="navigation_bar_gesture_height">32dp</dimen>
-    <dimen name="navigation_bar_height">0dp</dimen>
-    <dimen name="navigation_bar_height_landscape">0dp</dimen>
-    <dimen name="navigation_bar_width">0dp</dimen>
-    <integer name="config_navBarInteractionMode">2</integer>
-    <integer name="config_navBarOpacityMode">2</integer>
-    <string name="navigation_bar_mode_title" translatable="false">Gestural Navigation Bar</string>
-</resources>
-""")
-
-with open(os.path.join(WORK, "res/values-land/values.xml"), "w") as f:
-    f.write("""<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <dimen name="navigation_bar_gesture_height">32dp</dimen>
-</resources>
-""")
-
-with open(os.path.join(WORK, "res/values-sw600dp/values.xml"), "w") as f:
-    f.write("""<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <bool name="config_attachNavBarToAppDuringTransition">false</bool>
-</resources>
-""")
+shutil.copytree(SRC_DIR, WORK)
+os.makedirs(os.path.dirname(os.path.abspath(OUT_APK)), exist_ok=True)
 
 compiled_zip = os.path.join(WORK, "compiled.zip")
 unaligned_apk = os.path.join(WORK, "unaligned.apk")
@@ -116,12 +65,12 @@ subprocess.check_call([
 subprocess.check_call([ZIPALIGN, "-f", "4", unaligned_apk, aligned_apk])
 subprocess.check_call([
     JAVA, "-jar", APKSIGNER, "sign",
-    "--ks", KEYSTORE,
-    "--ks-key-alias", "jellystar",
-    "--ks-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
-    "--key-pass", "pass:" + os.environ.get("KEYSTORE_PASS", "changeme"),
+    "--ks", ARGS.keystore,
+    "--ks-key-alias", ARGS.ks_alias,
+    "--ks-pass", f"pass:{ARGS.ks_pass}",
+    "--key-pass", f"pass:{ARGS.ks_pass}",
     "--out", OUT_APK,
     aligned_apk,
 ])
 subprocess.check_call([JAVA, "-jar", APKSIGNER, "verify", OUT_APK])
-print("Built zero-inset NavigationBarModeGesturalOverlay.apk successfully:", os.path.getsize(OUT_APK), "bytes")
+print(f"Built NavigationBarModeGesturalOverlay.apk -> {OUT_APK} ({os.path.getsize(OUT_APK)} bytes)")

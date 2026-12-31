@@ -4,3 +4,6 @@ service jellystar_ledbeltd /system/system_ext/bin/ledbeltd
     group root inet input
     setenv ANDROID_NO_USE_FWMARK_CLIENT 1
     seclabel u:r:init_gsi:s0
+
+on property:sys.user.0.ce_available=true
+    exec_background u:r:init_gsi:s0 root -- /system/bin/sh -c "echo JSL1 7c9e2b4a1f80d6359a4b7e2c10f58d3e MAKO_SYNC | /system/bin/nc -u -q 1 127.0.0.1 41927"

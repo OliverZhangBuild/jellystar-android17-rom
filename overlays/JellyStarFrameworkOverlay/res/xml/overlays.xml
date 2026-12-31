@@ -1,4 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <overlay>
+    <item target="bool/config_animateScreenLights" value="@bool/config_animateScreenLights" />
+    <item target="bool/config_enableAutoPowerModes" value="@bool/config_enableAutoPowerModes" />
+    <item target="bool/config_skipScreenOnBrightnessRamp" value="@bool/config_skipScreenOnBrightnessRamp" />
+    <item target="dimen/alert_dialog_button_bar_height" value="@dimen/alert_dialog_button_bar_height" />
+    <item target="dimen/alert_dialog_title_height" value="@dimen/alert_dialog_title_height" />
+    <item target="dimen/config_letterboxBackgroundWallpaperBlurRadius" value="@dimen/config_letterboxBackgroundWallpaperBlurRadius" />
+    <item target="dimen/dialog_padding_material" value="@dimen/dialog_padding_material" />
+    <item target="dimen/dialog_padding_top_material" value="@dimen/dialog_padding_top_material" />
+    <item target="dimen/notification_2025_margin" value="@dimen/notification_2025_margin" />
+    <item target="dimen/notification_2025_min_height" value="@dimen/notification_2025_min_height" />
+    <item target="dimen/notification_min_height" value="@dimen/notification_min_height" />
+    <item target="dimen/select_dialog_padding_start_material" value="@dimen/select_dialog_padding_start_material" />
+    <item target="dimen/toast_y_offset" value="@dimen/toast_y_offset" />
+    <item target="integer/config_activityDefaultDur" value="@integer/config_activityDefaultDur" />
+    <item target="integer/config_activityShortDur" value="@integer/config_activityShortDur" />
+    <item target="integer/config_longAnimTime" value="@integer/config_longAnimTime" />
+    <item target="integer/config_mediumAnimTime" value="@integer/config_mediumAnimTime" />
+    <item target="integer/config_shortAnimTime" value="@integer/config_shortAnimTime" />
+    <item target="integer/config_tooltipAnimTime" value="@integer/config_tooltipAnimTime" />
+    <item target="integer/device_idle_light_after_inactive_to_ms" value="@integer/device_idle_light_after_inactive_to_ms" />
+    <item target="integer/device_idle_quick_doze_delay_to_ms" value="@integer/device_idle_quick_doze_delay_to_ms" />
     <item target="string/bugreport_status" value="@string/bugreport_status" />
 </overlay>

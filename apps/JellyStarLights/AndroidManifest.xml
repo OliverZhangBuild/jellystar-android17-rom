@@ -1,15 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.jellystar.lights"
-    android:versionCode="3"
-    android:versionName="3.0">
+    android:versionCode="8"
+    android:versionName="4.4">
 
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
+    <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
 
     <queries>
+        <package android:name="com.eg.android.AlipayGphone" />
+        <package android:name="com.unionpay" />
+        <package android:name="com.ednovas.clash" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
         </intent>
@@ -68,6 +75,16 @@
             android:noHistory="true"
             android:taskAffinity="" />
 
+        <activity
+            android:name=".ToggleNfcActivity"
+            android:label="@string/shortcut_nfc"
+            android:icon="@drawable/ic_nfc"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="" />
+
         <service
             android:name=".TorchTileService"
             android:label="@string/tile_torch"
@@ -96,12 +113,70 @@
                 android:value="true" />
         </service>
 
+        <service
+            android:name=".NfcTileService"
+            android:label="@string/tile_nfc"
+            android:icon="@drawable/ic_nfc"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name=".UsbModeTileService"
+            android:label="@string/tile_usb"
+            android:icon="@drawable/ic_usb"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name=".EdnovasTileService"
+            android:label="@string/tile_ednovas"
+            android:icon="@drawable/ic_ednovas_pause"
+            android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <service
+            android:name=".DoorCardHceService"
+            android:label="@string/hce_service_desc"
+            android:exported="true"
+            android:permission="android.permission.BIND_NFC_SERVICE">
+            <intent-filter>
+                <action android:name="android.nfc.cardemulation.action.HOST_APDU_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.nfc.cardemulation.host_apdu_service"
+                android:resource="@xml/apdu_service" />
+        </service>
+
         <receiver
             android:name=".ToggleReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.jellystar.lights.ACTION_TOGGLE_LEDBELT" />
                 <action android:name="com.jellystar.lights.ACTION_TOGGLE_TORCH" />
+                <action android:name="com.jellystar.lights.ACTION_TOGGLE_NFC" />
+                <action android:name="com.jellystar.lights.ACTION_TOGGLE_USB" />
+                <action android:name="com.jellystar.lights.ACTION_TOGGLE_EDNOVAS" />
                 <action android:name="com.jellystar.lights.ACTION_LEDBELT_ON" />
                 <action android:name="com.jellystar.lights.ACTION_LEDBELT_OFF" />
                 <action android:name="com.jellystar.lights.ACTION_TORCH_ON" />

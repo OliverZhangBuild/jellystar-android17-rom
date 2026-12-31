@@ -6,12 +6,12 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:baselineAligned="false"
-    android:minHeight="64dp"
+    android:minHeight="48dp"
     android:paddingStart="?android:attr/listPreferredItemPaddingStart"
     android:paddingEnd="?android:attr/listPreferredItemPaddingEnd">
 
     <LinearLayout
-        android:id="@id/icon_frame"
+        android:id="@*com.android.settings:id/icon_frame"
         android:orientation="horizontal"
         android:layout_width="0dp"
         android:layout_height="0dp"
@@ -29,9 +29,10 @@
     </LinearLayout>
 
     <RelativeLayout
-        android:id="@id/text_frame"
-        android:paddingTop="14dp"
-        android:paddingBottom="14dp"
+        android:id="@*com.android.settings:id/text_frame"
+        android:minHeight="36dp"
+        android:paddingTop="9dp"
+        android:paddingBottom="9dp"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
@@ -61,35 +62,35 @@
 
     <FrameLayout
         android:layout_gravity="end|center_vertical"
-        android:id="@id/alert_frame"
+        android:id="@*com.android.settings:id/alert_frame"
         android:visibility="gone"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:minWidth="40dp"
-        android:minHeight="40dp"
+        android:minWidth="36dp"
+        android:minHeight="36dp"
         android:layout_marginEnd="16dp">
         <ImageView
             android:layout_gravity="center"
-            android:id="@id/alert_unnumbered"
+            android:id="@*com.android.settings:id/alert_unnumbered"
             android:layout_width="16dp"
             android:layout_height="16dp"
             android:contentDescription="@null" />
         <FrameLayout
             android:layout_gravity="center"
-            android:id="@id/alert_numbered_frame"
+            android:id="@*com.android.settings:id/alert_numbered_frame"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="24dp"
             android:minHeight="24dp">
             <ImageView
                 android:layout_gravity="center"
-                android:id="@id/alert_number_bg"
+                android:id="@*com.android.settings:id/alert_number_bg"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:contentDescription="@null" />
             <TextView
                 android:layout_gravity="center"
-                android:id="@id/alert_number_fg"
+                android:id="@*com.android.settings:id/alert_number_fg"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content" />
         </FrameLayout>

@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <overlay>
+    <item target="bool/config_enableShadowOnChildNotifications" value="@bool/config_enableShadowOnChildNotifications" />
+    <item target="bool/config_supportBlurredWallpaper" value="@bool/config_supportBlurredWallpaper" />
     <item target="color/navigation_bar_home_handle_dark_color" value="@color/navigation_bar_home_handle_dark_color" />
     <item target="color/navigation_bar_home_handle_light_color" value="@color/navigation_bar_home_handle_light_color" />
+    <item target="dimen/common_tile_default_tile_height" value="@dimen/common_tile_default_tile_height" />
     <item target="dimen/empty_shade_horizontal_padding" value="@dimen/empty_shade_horizontal_padding" />
     <item target="dimen/empty_shade_icon_bottom_margin" value="@dimen/empty_shade_icon_bottom_margin" />
     <item target="dimen/empty_shade_icon_size" value="@dimen/empty_shade_icon_size" />
@@ -11,7 +14,23 @@
     <item target="dimen/navigation_home_handle_additional_height_for_animation" value="@dimen/navigation_home_handle_additional_height_for_animation" />
     <item target="dimen/navigation_home_handle_additional_width_for_animation" value="@dimen/navigation_home_handle_additional_width_for_animation" />
     <item target="dimen/navigation_home_handle_width" value="@dimen/navigation_home_handle_width" />
+    <item target="dimen/notification_bundle_header_height" value="@dimen/notification_bundle_header_height" />
+    <item target="dimen/notification_children_collapsed_bottom_padding" value="@dimen/notification_children_collapsed_bottom_padding" />
+    <item target="dimen/notification_panel_margin_bottom" value="@dimen/notification_panel_margin_bottom" />
+    <item target="dimen/notification_section_divider_height" value="@dimen/notification_section_divider_height" />
+    <item target="dimen/notification_section_header_height" value="@dimen/notification_section_header_height" />
+    <item target="dimen/notification_shade_content_margin_horizontal" value="@dimen/notification_shade_content_margin_horizontal" />
+    <item target="dimen/notification_side_paddings_dual" value="@dimen/notification_side_paddings_dual" />
+    <item target="dimen/notification_side_paddings_single" value="@dimen/notification_side_paddings_single" />
+    <item target="dimen/notification_side_paddings_split" value="@dimen/notification_side_paddings_split" />
+    <item target="dimen/qqs_layout_margin_top" value="@dimen/qqs_layout_margin_top" />
+    <item target="dimen/qqs_layout_padding_bottom" value="@dimen/qqs_layout_padding_bottom" />
     <item target="dimen/qs_carrier_margin_width" value="@dimen/qs_carrier_margin_width" />
+    <item target="dimen/qs_footer_actions_top_padding" value="@dimen/qs_footer_actions_top_padding" />
+    <item target="dimen/qs_footer_padding" value="@dimen/qs_footer_padding" />
+    <item target="dimen/qs_panel_padding" value="@dimen/qs_panel_padding" />
+    <item target="dimen/qs_tile_margin_horizontal" value="@dimen/qs_tile_margin_horizontal" />
+    <item target="dimen/qs_tile_margin_vertical" value="@dimen/qs_tile_margin_vertical" />
     <item target="drawable/ic_trophy" value="@drawable/ic_trophy" />
     <item target="integer/shade_carrier_max_em" value="@integer/shade_carrier_max_em" />
     <item target="layout/empty_shade_view" value="@layout/empty_shade_view" />

@@ -8,6 +8,11 @@ public final class Prefs {
     public static final int MODE_ALWAYS_ON = 0;
     public static final int MODE_BREATH = 1;
 
+    public static final int HAPTIC_OFF = 0;
+    public static final int HAPTIC_LIGHT = 15;
+    public static final int HAPTIC_CRISP = 24;
+    public static final int HAPTIC_STRONG = 36;
+
     private static SharedPreferences sp(Context ctx) {
         Context app = ctx.getApplicationContext();
         Context dps = app.createDeviceProtectedStorageContext();
@@ -66,6 +71,47 @@ public final class Prefs {
 
     public static void setTorchOn(Context ctx, boolean on) {
         sp(ctx).edit().putBoolean("torch_on", on).apply();
+    }
+
+    public static int getCapHapticMs(Context ctx) {
+        int ms = sp(ctx).getInt("cap_haptic_ms", HAPTIC_CRISP);
+        return clamp(ms, 0, 80);
+    }
+
+    public static void setCapHapticMs(Context ctx, int ms) {
+        sp(ctx).edit().putInt("cap_haptic_ms", clamp(ms, 0, 80)).apply();
+    }
+
+    public static boolean isLedBatteryGuard(Context ctx) {
+        return sp(ctx).getBoolean("led_battery_guard", true);
+    }
+
+    public static void setLedBatteryGuard(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean("led_battery_guard", enabled).apply();
+    }
+
+    public static boolean isNfcRfGuard(Context ctx) {
+        return sp(ctx).getBoolean("nfc_rf_guard", true);
+    }
+
+    public static void setNfcRfGuard(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean("nfc_rf_guard", enabled).apply();
+    }
+
+    public static String getNfcCardsJson(Context ctx) {
+        return sp(ctx).getString("nfc_cards_json", "[]");
+    }
+
+    public static void setNfcCardsJson(Context ctx, String json) {
+        sp(ctx).edit().putString("nfc_cards_json", json == null ? "[]" : json).apply();
+    }
+
+    public static String getActiveNfcCardId(Context ctx) {
+        return sp(ctx).getString("nfc_active_card_id", "");
+    }
+
+    public static void setActiveNfcCardId(Context ctx, String id) {
+        sp(ctx).edit().putString("nfc_active_card_id", id == null ? "" : id).apply();
     }
 
     private static int clamp(int v, int lo, int hi) {
