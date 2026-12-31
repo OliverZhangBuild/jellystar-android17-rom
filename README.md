@@ -19,7 +19,10 @@
 ### 1. Hardware Integration / 真机硬件全适配
 - **Transparent Back LED Belt + Flashlight (`apps/JellyStarLights`)**: Native RGB/warm/cool/green/blue LED belt control + clean standalone Flashlight app & Quick Settings tiles.
 - **Programmable Side Button (`apps/ledbeltd` + `system/keylayout/unihertz-mtk-kpd.kl`)**: Single-click, double-click, and long-press mapping to **any installed app** or in-app shortcut/action (AI assistant, voice input, payment scanner, etc.) without stray camera events.
-- **Built-in Localhost Xiaoyuzhou Podcast RSS Bridge (`apps/ledbeltd/XiaoyuzhouRssServer` on `127.0.0.1:8787`)**: Unlocks Chinese podcasts whose `feed.xyzfm.space` feeds are blocked by Tengine IP/UA ACLs — merges up to 200 historical episodes from Apple Podcasts CN with live real-time episodes & full untruncated Shownotes from Xiaoyuzhou web (`__NEXT_DATA__`), plus a 3.0-inch dark-mode search & 1-tap AntennaPod subscribe page at `http://127.0.0.1:8787/` (zero modification to official AntennaPod, 0 extra background processes).
+- **Built-in Localhost Xiaoyuzhou & YouTube Pure-Audio Podcast RSS Bridge (`apps/ledbeltd/XiaoyuzhouRssServer` v1.4 on `127.0.0.1:8787`)**:
+  - **Xiaoyuzhou**: Unlocks Chinese podcasts whose `feed.xyzfm.space` feeds are blocked by Tengine IP/UA ACLs — merges up to 200 historical episodes from Apple Podcasts CN with live real-time episodes & full untruncated Shownotes from Xiaoyuzhou web (`__NEXT_DATA__`).
+  - **YouTube Pure-Audio Bridge** (inspired by `cwuom/NeriPlayer`): Turns any YouTube channel (`@handle`, `UC...`, video link, or channel search) and playlist into a podcast RSS feed (preserving livestream VOD history) with 3-mode filtering (`?mode=noshorts`, `?mode=long`, `?mode=full`, or `?min=N`), `VISIONOS` → `ANDROID_VR` → `IOS_PRODUCER` (+ optional signed-in cookie `TVHTML5`) audio resolution, automatic `visitorData` reuse, tail-byte `403` pre-verification + per-video client rejection memory, **1 MB → 128 KB adaptive resumable Range chunk streaming**, `429`/`503` backoff, and automatic local Clash/proxy chain fallback.
+  - Built-in 3.0-inch dark-mode search, filter, diagnostic & 1-tap AntennaPod subscribe page at `http://127.0.0.1:8787/` (zero modification to official AntennaPod, 0 extra background processes).
 - **Unified Capacitive 3-Button + Full Gesture Navigation (`overlays/NavigationBarMode3ButtonOverlay` + `overlays/JellyStarCarrierOverlay`)**:
   - Physical capacitive Back / Home / Recents buttons always work with crisp 30ms haptic feedback **simultaneously** alongside full screen edge-swipe gestures.
   - Completely eliminates the bottom white gesture pill bar and virtual on-screen navigation buttons (`🔺⚪⬛`) to maximize the 3.0-inch display.
@@ -28,7 +31,7 @@
 ### 2. Minimalist Small-Screen UI & Bloat Removal / 3 寸小屏极简定制
 - **Debloated**: Removed microG, Wireless Emergency Alerts, Terminal, Shizuku, and stock launcher bloat; defaults cleanly to **Mako Launcher** patched with **Omarchy** color palettes (Tokyo Night, Dracula, Catppuccin, Nord, Gruvbox, etc. — `patches/mako`).
 - **CameraLite Rear-Only Edition (`patches/cameralite`)**: Stripped front-camera/snapshot clutter for crisp rear photo/QR/video capture, and hooked the thumbnail Gallery button directly into the installed native Gallery app (zero Google Photos crash).
-- **Clean Typography Settings, Status Bar & Empty Notification Shade (`overlays/JellyStarSettingsOverlay` + `overlays/JellyStarCarrierOverlay`)**: Removed circular icon clutter in Settings with balanced left padding; hidden carrier label in status bar & lockscreen; removed the `"You're all caught up 🏆"` empty notification shade banner.
+- **Clean Typography Settings, Status Bar, QS Footer & Notification Shade (`overlays/JellyStarSettingsOverlay` + `overlays/JellyStarCarrierOverlay` + `overlays/JellyStarFrameworkOverlay`)**: Removed circular icon clutter in Settings with balanced left padding; hidden carrier label in status bar & lockscreen; removed the `"You're all caught up 🏆"` empty notification shade banner; permanently hidden the Quick Settings footer build number (`17 (CP2A.260605.016)`) and suppressed the persistent `"USB debugging connected"` notification (`persist.adb.notify=0`) while keeping Developer Options & ADB fully active.
 - **Zero Bottom Inset (`0px` full-bleed)**: Patched `TaskbarStashController.getContentHeightToReportToApps()` -> `0` and zeroed `navigation_bar_height` (`0dp`) so apps like AntennaPod and Neriplayer use 100% of the screen bottom while retaining `32dp` bottom swipe-up and `30dp` side back gestures.
 - **Recents Upgrade (`patches/launcher3` + `patches/services`)**: Replaced bottom `Screenshot` action with direct **`Clear all`** and removed the awkward far-left scroll-to-clear button.
 - **Strict Rotation Lock**: Prevents unintended auto-rotation on the tiny 3.0" display unless explicitly enabled.
@@ -43,11 +46,11 @@
 
 ### 4. Helio G99 / 8GB RAM / UFS 2.2 / 2000mAh Tuning (V11)
 Every tuning parameter is verified against Android 17 system binaries and live `MT6789` sysfs nodes (no placebo `build.prop` tweaks):
-- **ART & App Cold Launch**: Enabled `dalvik.vm.usap_pool_enabled=true` (Zygote worker pre-forking); balanced 8-core `dex2oat` threads (`boot=8`, `install=6`, `bg=4`).
+- **ART & App Cold Launch**: Balanced 8-core `dex2oat` threads (`boot=8`, `install=6`, `bg=4`) while keeping default Zygote IPC (avoiding SELinux `usap_pool_primary` denials).
 - **2000mAh Battery Savings**: Disabled always-on Perfetto tracing daemons (`persist.traced.enable=0`, stopping `traced` & `traced_probes`) and capped background EAS uclamp (`background=50%`, `system-background=75%`) while keeping SurfaceFlinger VSyncs intact on screen-off for instant screen-off fingerprint wake & unlock.
 - **8GB LPDDR4X + ZRAM & LMKD**: Lowered aggressive swap churn (`vm.swappiness=60`, `vm.vfs_cache_pressure=80`, `vm.page-cluster=0`) and tuned LMKD PSI thresholds (`psi_partial=70ms`, `psi_complete=250ms`, `thrashing_limit=50`, `swap_free_low=15%`) for far better background app retention on the 480×854 low-texture display.
 - **Samsung UFS 2.2 Random I/O**: Reduced oversized `1024KB`/`512KB` read-ahead to `128KB` (`sda`/`sdb`) and `256KB` (`sdc`), plus `tcp_fastopen=3`.
-- **Fixed 60Hz ST7701S + Mali-G57 MC2**: Disabled redundant VRR refresh-rate content detection (`ro.surface_flinger.use_content_detection_for_refresh_rate=false`), enabled `debug.sf.enable_layer_caching=1`, and enabled `top-app`/`foreground` `cpu.uclamp.latency_sensitive=1`.
+- **Fixed 60Hz ST7701S + Mali-G57 MC2**: Disabled redundant VRR refresh-rate content detection (`ro.surface_flinger.use_content_detection_for_refresh_rate=false`), explicitly disabled SurfaceFlinger Planner layer caching (`debug.sf.enable_layer_caching=0`) to fix MT6789 vendor HWC `DpAsyncBlitStream` launch flicker, and enabled `top-app`/`foreground` `cpu.uclamp.latency_sensitive=1`.
 
 ---
 
@@ -90,9 +93,11 @@ fastboot reboot
 │   ├── JellyStarLights/          # Back RGBW LED belt & Flashlight app source
 │   └── ledbeltd/                 # Programmable side-key & capacitive 3-button haptic daemon
 ├── overlays/
-│   ├── JellyStarCarrierOverlay/  # Hide carrier label + hide gesture pill & virtual 3-button bar
+│   ├── JellyStarCarrierOverlay/  # Hide carrier label + hide gesture pill & virtual 3-button bar + empty shade banner
+│   ├── JellyStarFrameworkOverlay/# Hide QS footer build number (bugreport_status) permanently
 │   ├── JellyStarSettingsOverlay/ # Clean text-only Settings UI
-│   └── NavigationBarMode3ButtonOverlay/ # Unified gesture + physical 3-button nav
+│   ├── NavigationBarMode3ButtonOverlay/ # Unified gesture + physical 3-button nav
+│   └── NavigationBarModeGesturalOverlay/ # Zero bottom inset (0dp) with 32dp/30dp gesture zones
 ├── patches/
 │   ├── cameralite/               # Rear-only CameraLite & native Gallery hook
 │   ├── mako/                     # Omarchy palettes for Mako Launcher
@@ -111,4 +116,5 @@ fastboot reboot
 ## Credits & Disclaimer / 致谢与免责声明
 - Base Android 17 GSI: **PeterGSI** (`CP2A.260605.016`)
 - Color themes inspired by **Omarchy**
+- YouTube audio stream transport inspired by **[NeriPlayer](https://github.com/cwuom/NeriPlayer)**
 - Use at your own risk — always back up your `logo` partition and user data before flashing.
