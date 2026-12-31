@@ -61,7 +61,7 @@ for ext_path, loc_path in bp_specs:
     subprocess.check_call([DEBUGFS, "-R", f"dump {ext_path} {loc_path}", V10_IMG], stderr=subprocess.DEVNULL)
     txt = open(loc_path, "r", encoding="utf-8").read()
     assert "1793547706" in txt, f"Missing 1793547706 in {ext_path}"
-    new_txt = txt.replace("1793547706", "1793547717")
+    new_txt = txt.replace("1793547706", "1793547718")
     if ext_path == "system/build.prop":
         assert "persist.traced.enable=1" in new_txt
         new_txt = new_txt.replace("persist.traced.enable=1", "persist.traced.enable=0")
@@ -91,6 +91,7 @@ inject_specs = [
     (os.path.join(PATCH_DIR, "ledbeltd.jar"), "system/system_ext/framework/ledbeltd.jar", "0100644"),
     (os.path.join(PATCH_DIR, "jellystar-ledbeltd.rc"), "system/system_ext/etc/init/jellystar-ledbeltd.rc", "0100644"),
     (os.path.join(PATCH_DIR, "JellyStarCarrierOverlay.apk"), "system/product/overlay/JellyStarCarrierOverlay.apk", "0100644"),
+    (os.path.join(PATCH_DIR, "JellyStarFrameworkOverlay.apk"), "system/product/overlay/JellyStarFrameworkOverlay.apk", "0100644"),
     (os.path.join(PATCH_DIR, "Launcher3QuickStep.apk"), "system/system_ext/priv-app/Launcher3QuickStep/Launcher3QuickStep.apk", "0100644"),
     (os.path.join(PATCH_DIR, "NavigationBarMode3ButtonOverlay.apk"), "system/product/overlay/NavigationBarMode3Button/NavigationBarMode3ButtonOverlay.apk", "0100644"),
     (os.path.join(PATCH_DIR, "NavigationBarModeGesturalOverlay.apk"), "system/product/overlay/NavigationBarModeGestural/NavigationBarModeGesturalOverlay.apk", "0100644"),
