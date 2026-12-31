@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "rom": {
-    "name": "Unihertz Jelly Star Android 17 Custom Optimized GSI (V12.12)",
+    "name": "Unihertz Jelly Star Android 17 Custom Optimized GSI (V12.13)",
     "repo": "OliverZhangBuild/jellystar-android17-rom",
     "base_build_id": "CP2A.260605.016",
-    "incremental": "1793547812",
+    "incremental": "1793547813",
     "device": "Unihertz Jelly Star (MT6789 / Helio G99 / 480x854 / 8GB / 256GB UFS 2.2 / 2000mAh)"
   },
   "upstreams": [

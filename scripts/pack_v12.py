@@ -127,8 +127,8 @@ def parse_args() -> argparse.Namespace:
     )
     ap.add_argument(
         "--incremental",
-        default="1793547812",
-        help="Target ro.build.version.incremental value (default: 1793547812)",
+        default="1793547813",
+        help="Target ro.build.version.incremental value (default: 1793547813)",
     )
     ap.add_argument(
         "--hw-perf-spec",

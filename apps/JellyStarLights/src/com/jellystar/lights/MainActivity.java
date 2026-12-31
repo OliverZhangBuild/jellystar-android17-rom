@@ -208,8 +208,8 @@ public class MainActivity extends Activity implements TorchManager.Listener, Led
 
         // Card 1: Capacitive Navigation Key Haptics (Off / Light 15ms / Crisp 24ms / Strong 36ms)
         LinearLayout hapCard = makeCard();
-        hapCard.addView(makeTitle("电容三键震感"));
-        hapCard.addView(makeSub("返回 / 主页 / 多任务轻触震动 · 关闭后彻底无震感 · 息屏防误触"));
+        hapCard.addView(makeTitle("电容三键与多任务震感"));
+        hapCard.addView(makeSub("返回 / 主页 / 多任务及上滑手势共用 · 息屏防误触已开启"));
         addSpacer(hapCard, 6);
         LinearLayout hapRow = new LinearLayout(this);
         hapRow.setOrientation(LinearLayout.HORIZONTAL);

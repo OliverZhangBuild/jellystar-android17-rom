@@ -74,7 +74,7 @@ echo "[4/6] Rebooting to fastbootd & flashing ${TARGET_PART} (user data preserve
 adb reboot fastboot
 fastboot flash "${TARGET_PART}" "$SYS_IMG"
 
-echo "[5/6] Rebooting into Android 17 V12.12 (ro.build.version.incremental=1793547812)..."
+echo "[5/6] Rebooting into Android 17 V12.13 (ro.build.version.incremental=1793547813)..."
 fastboot reboot
 echo "First boot after update takes ~25-30s. Waiting for device to apply post-boot compatibility fixes..."
 if adb wait-for-device >/dev/null 2>&1; then

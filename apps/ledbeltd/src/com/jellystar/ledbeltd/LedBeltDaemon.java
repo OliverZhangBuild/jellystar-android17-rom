@@ -105,6 +105,7 @@ public final class LedBeltDaemon {
     private static final String MAKO_PREFS_DIR = "/data/data/com.rama.mako/shared_prefs";
     private static final String MAKO_SETTINGS_FILE = MAKO_PREFS_DIR + "/settings.xml";
     private static final String RECENTS_BG_GLOBAL_KEY = "jellystar_recents_bg";
+    private static final String CAP_HAPTIC_GLOBAL_KEY = "jellystar_cap_haptic_ms";
     private static final int DEFAULT_MAKO_BG = 0xFF0E181A; // teyin default
     private static final String EDNOVAS_PKG = "com.ednovas.clash";
     private static final String EDNOVAS_CHANNEL_ID = "ClashVpnServiceChannel";
@@ -257,6 +258,7 @@ public final class LedBeltDaemon {
     private static volatile FileObserver makoPrefsObserver;
     private static ScheduledFuture<?> makoSyncFuture;
     private static volatile Integer lastSyncedRecentsBg = null;
+    private static volatile Integer lastSyncedCapHapticMs = null;
     private static final AtomicBoolean MAKO_ATTACH_INFLIGHT = new AtomicBoolean(false);
     private static final Map<String, Integer> MAKO_THEME_BG = buildMakoThemeBgMap();
 
@@ -2251,6 +2253,7 @@ public final class LedBeltDaemon {
             boolean attached = ensureMakoWatcherAttached();
             syncMakoThemeBgNow();
             ACTION_EXEC.execute(() -> {
+                syncCapHapticGlobalNow();
                 enforceEdnovasSilentMinChannel();
                 migrateEdnovasQsTile();
             });
@@ -2294,13 +2297,16 @@ public final class LedBeltDaemon {
                 int ms = Integer.parseInt(p[3]);
                 if (ms < 0 || ms > MAX_CAP_HAPTIC_MS) return "ERR_RANGE";
                 boolean preview = (n == 5) && "1".equals(p[4]);
+                final int newMs;
                 synchronized (KEY_LOCK) {
-                    capHapticMs = clampCapHapticMs(ms);
+                    newMs = clampCapHapticMs(ms);
+                    capHapticMs = newMs;
                 }
                 updateCapWatcherGate();
                 saveKeyConfig();
-                if (preview && capHapticMs > 0) {
-                    requestCapHaptic(capHapticMs, true);
+                syncCapHapticGlobalAsync(newMs);
+                if (preview && newMs > 0) {
+                    requestCapHaptic(newMs, true);
                 }
                 return "OK";
             } catch (NumberFormatException e) {
@@ -2676,6 +2682,25 @@ public final class LedBeltDaemon {
         });
     }
 
+    private static void syncCapHapticGlobalNow() {
+        final int ms = capHapticMs;
+        Integer prev = lastSyncedCapHapticMs;
+        if (prev != null && prev.intValue() == ms) {
+            return;
+        }
+        if (putSettingsGlobalInt(CAP_HAPTIC_GLOBAL_KEY, ms)) {
+            lastSyncedCapHapticMs = ms;
+        }
+    }
+
+    private static void syncCapHapticGlobalAsync(final int ms) {
+        ACTION_EXEC.execute(() -> {
+            if (putSettingsGlobalInt(CAP_HAPTIC_GLOBAL_KEY, ms)) {
+                lastSyncedCapHapticMs = ms;
+            }
+        });
+    }
+
     private static void initMakoThemeWatcher() {
         Thread t = new Thread(() -> {
             if (!ensureMakoWatcherAttached()) {
@@ -2683,6 +2708,7 @@ public final class LedBeltDaemon {
                 // post-PIN attach fires via sys.user.0.ce_available=true (MAKO_SYNC) and display/key/UDP events.
                 syncMakoThemeBgNow();
             }
+            syncCapHapticGlobalNow();
         }, "mako-theme-init");
         t.setDaemon(true);
         t.start();
