@@ -56,6 +56,15 @@ echo "[4/5] Rebooting to fastbootd & flashing ${TARGET_PART} (user data preserve
 adb reboot fastboot
 fastboot flash "${TARGET_PART}" "$SYS_IMG"
 
-echo "[5/5] Rebooting into Android 17 V11..."
+echo "[5/6] Rebooting into Android 17 V11..."
 fastboot reboot
-echo "Done! First boot after update takes ~20-30s."
+echo "First boot after update takes ~25-30s. Waiting for device to apply post-boot compatibility fixes..."
+if adb wait-for-device >/dev/null 2>&1; then
+    sleep 5
+    # Persist ObtainX Android 16/17 targetSdk=36 BAL PendingIntent compatibility override if installed
+    if adb shell pm path dev.bikram.obtainx >/dev/null 2>&1; then
+        echo "[6/6] Applying Android 17 BAL compatibility override for ObtainX (ChangeId 296478951)..."
+        adb shell am compat disable DEFAULT_RESCIND_BAL_PRIVILEGES_FROM_PENDING_INTENT_CREATOR dev.bikram.obtainx || true
+    fi
+fi
+echo "Done! All customizations and user data preserved."

@@ -6,14 +6,28 @@ from V10 with:
   2. OnePlus-style 40-frame full-color dynamic offline charging animation + live % font
   3. Helio G99 / 8GB / UFS 2.2 / 480x854@60Hz / 2000mAh performance & battery tuning
 """
+import argparse
 import os
+import re
 import shutil
 import subprocess
 
-V10_IMG = "/home/oz/jellystar_work/build/jellystar_a17_patched_v10.img"
-V11_IMG = "/home/oz/jellystar_work/build/jellystar_a17_patched_v11.img"
-V11_SIMG = "/home/oz/jellystar_work/build/jellystar_a17_patched_v11.simg"
-PATCH_DIR = "/home/oz/jellystar_work/build/patched_files"
+ap = argparse.ArgumentParser(description="Pack Unihertz Jelly Star Android 17 V11 system image")
+ap.add_argument("--base", default="/home/oz/jellystar_work/build/jellystar_a17_patched_v10.img",
+                help="Base Android 17 ext4 system .img to clone and patch")
+ap.add_argument("--out-dir", default="/home/oz/jellystar_work/build",
+                help="Output directory for jellystar_a17_patched_v11.img/.simg")
+ap.add_argument("--patch-dir", default="/home/oz/jellystar_work/build/patched_files",
+                help="Directory containing compiled overlays, ledbeltd.jar, charger assets")
+ap.add_argument("--incremental", default="1793547718",
+                help="Target ro.build.version.incremental value")
+ARGS = ap.parse_args()
+
+V10_IMG = ARGS.base
+V11_IMG = os.path.join(ARGS.out_dir, "jellystar_a17_patched_v11.img")
+V11_SIMG = os.path.join(ARGS.out_dir, "jellystar_a17_patched_v11.simg")
+PATCH_DIR = ARGS.patch_dir
+TARGET_INC = ARGS.incremental
 DEBUGFS = "/usr/sbin/debugfs"
 E2FSCK = "/usr/sbin/e2fsck"
 IMG2SIMG = "/usr/bin/img2simg"
@@ -31,7 +45,7 @@ assert os.path.getsize(selinux_file) == 26
 print("1. Cloning v10.img -> v11.img...")
 subprocess.check_call(["cp", "--reflink=auto", "-f", V10_IMG, V11_IMG])
 
-print("2. Preparing V11 build.prop files (1793547706 -> 1793547707 + Helio G99 tuning)...")
+print(f"2. Preparing V11 build.prop files (-> {TARGET_INC} + Helio G99 tuning)...")
 V11_SYS_TUNING = """
 # --- Jelly Star V11 (MT6789 Helio G99 / 8GB / 480x854@60Hz / 2000mAh) Tuning ---
 persist.adb.notify=0
@@ -60,13 +74,16 @@ bp_specs = [
 for ext_path, loc_path in bp_specs:
     subprocess.check_call([DEBUGFS, "-R", f"dump {ext_path} {loc_path}", V10_IMG], stderr=subprocess.DEVNULL)
     txt = open(loc_path, "r", encoding="utf-8").read()
-    assert "1793547706" in txt, f"Missing 1793547706 in {ext_path}"
-    new_txt = txt.replace("1793547706", "1793547718")
+    m_inc = re.search(r"ro\.(?:system\.|product\.|system_ext\.)?build\.version\.incremental=([^\s]+)", txt)
+    assert m_inc, f"Missing build.version.incremental in {ext_path}"
+    orig_inc = m_inc.group(1)
+    new_txt = txt.replace(orig_inc, TARGET_INC)
     if ext_path == "system/build.prop":
-        assert "persist.traced.enable=1" in new_txt
         new_txt = new_txt.replace("persist.traced.enable=1", "persist.traced.enable=0")
         if "Jelly Star V11" not in new_txt:
             new_txt = new_txt.rstrip() + "\n" + V11_SYS_TUNING
+        elif "persist.adb.notify=0" not in new_txt:
+            new_txt = new_txt.rstrip() + "\npersist.adb.notify=0\n"
     with open(loc_path, "w", encoding="utf-8") as f:
         f.write(new_txt)
 

@@ -1,0 +1,38 @@
+name: Repository Verification CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate upstreams.json & XML overlays
+        run: |
+          python3 -c '
+          import json, pathlib, xml.etree.ElementTree as ET
+          data = json.loads(pathlib.Path("upstreams.json").read_text(encoding="utf-8"))
+          assert data.get("upstreams"), "upstreams.json must list upstreams"
+          xmls = list(pathlib.Path("overlays").rglob("*.xml"))
+          for x in xmls:
+              ET.parse(x)
+          n_up = len(data["upstreams"])
+          print(f"OK: {n_up} upstreams and {len(xmls)} overlay XML files valid.")
+          '
+
+      - name: Compile-check all Python scripts
+        run: |
+          python3 -m py_compile scripts/*.py patches/*/*.py
+
+      - name: Syntax-check shell scripts
+        run: |
+          bash -n scripts/*.sh

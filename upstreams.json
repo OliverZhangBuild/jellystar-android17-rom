@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "rom": {
+    "name": "Unihertz Jelly Star Android 17 Custom Optimized GSI (V11)",
+    "repo": "OliverZhangBuild/jellystar-android17-rom",
+    "base_build_id": "CP2A.260605.016",
+    "incremental": "1793547718",
+    "device": "Unihertz Jelly Star (MT6789 / Helio G99 / 480x854 / 8GB / 256GB UFS 2.2 / 2000mAh)"
+  },
+  "upstreams": [
+    {
+      "id": "petergsi-patches",
+      "name": "PeterGSI Android 17 Patches",
+      "role": "base_gsi_source",
+      "type": "forgejo_branch",
+      "host": "https://gitea.angry.im",
+      "repo": "PeterGSI/patches",
+      "branch": "aosp17",
+      "homepage": "https://gitea.angry.im/PeterGSI/patches",
+      "pinned_version": "CP2A.260605.016",
+      "pinned_commit": "",
+      "local_customizations": [
+        "scripts/pack_v11.py",
+        "patches/services/patch_services.py",
+        "patches/launcher3/build_launcher3.py",
+        "system/init/charger.rc",
+        "system/init/jellystar-perf.rc",
+        "overlays/JellyStarCarrierOverlay",
+        "overlays/JellyStarFrameworkOverlay",
+        "overlays/JellyStarSettingsOverlay",
+        "overlays/NavigationBarMode3ButtonOverlay",
+        "overlays/NavigationBarModeGesturalOverlay"
+      ],
+      "binary_download_page": "https://share.typeblog.net/share/KvBXSEXP",
+      "tracked_issues_prs": []
+    },
+    {
+      "id": "petergsi-device",
+      "name": "PeterGSI Device Tree (aosp17)",
+      "role": "base_gsi_device",
+      "type": "forgejo_branch",
+      "host": "https://gitea.angry.im",
+      "repo": "PeterGSI/android_device_peter_gsi",
+      "branch": "aosp17",
+      "homepage": "https://gitea.angry.im/PeterGSI/android_device_peter_gsi",
+      "pinned_version": "CP2A.260605.016",
+      "pinned_commit": "",
+      "local_customizations": [
+        "system/init/jellystar-ledbeltd.rc",
+        "system/keylayout/unihertz-mtk-kpd.kl"
+      ],
+      "tracked_issues_prs": []
+    },
+    {
+      "id": "mako-launcher",
+      "name": "Mako Launcher",
+      "role": "default_launcher",
+      "type": "github_release",
+      "repo": "rama-io/mako",
+      "homepage": "https://github.com/rama-io/mako",
+      "pinned_version": "2026.60",
+      "pinned_date": "2026-12-05T20:16:05Z",
+      "asset_regex": ".*\\.apk$",
+      "local_customizations": [
+        "patches/mako/build_mako.py",
+        "patches/mako/src/OmarchyThemes.java"
+      ],
+      "notes": "Patched with 32 Omarchy color palettes as the default minimalist launcher on Jelly Star.",
+      "tracked_issues_prs": []
+    },
+    {
+      "id": "omarchy",
+      "name": "Omarchy Themes",
+      "role": "color_palette_upstream",
+      "type": "github_release",
+      "repo": "omacom/omarchy",
+      "homepage": "https://github.com/omacom/omarchy",
+      "pinned_version": "v4.6.3",
+      "pinned_date": "2026-12-24T11:33:35Z",
+      "local_customizations": [
+        "patches/mako/src/OmarchyThemes.java"
+      ],
+      "notes": "Source of the 32 color themes compiled into Mako Launcher.",
+      "tracked_issues_prs": []
+    },
+    {
+      "id": "neriplayer",
+      "name": "NeriPlayer (YouTube Audio Stream Reference)",
+      "role": "audio_transport_reference",
+      "type": "github_release",
+      "repo": "cwuom/NeriPlayer",
+      "homepage": "https://github.com/cwuom/NeriPlayer",
+      "pinned_version": "NeriPlayer-6a810de1f.12271707",
+      "pinned_date": "2026-12-27T11:41:19Z",
+      "local_customizations": [
+        "apps/ledbeltd/src/com/jellystar/ledbeltd/XiaoyuzhouRssServer.java"
+      ],
+      "notes": "Transport engineering reference for VISIONOS/ANDROID_VR client stack, tail-byte 403 probe, per-video rejection memory, 1MB->128KB adaptive chunked Range streaming, and 429/503 backoff.",
+      "tracked_issues_prs": []
+    },
+    {
+      "id": "obtainx",
+      "name": "ObtainX",
+      "role": "app_updater",
+      "type": "github_release",
+      "repo": "bikram-agarwal/ObtainX",
+      "homepage": "https://github.com/bikram-agarwal/ObtainX",
+      "pinned_version": "v2.38.0",
+      "pinned_date": "2026-12-28T02:37:31Z",
+      "asset_regex": ".*arm64.*\\.apk$",
+      "local_customizations": [
+        "scripts/flash_v11.sh"
+      ],
+      "known_android17_mitigation": "am compat disable DEFAULT_RESCIND_BAL_PRIVILEGES_FROM_PENDING_INTENT_CREATOR dev.bikram.obtainx (ChangeId 296478951: android_package_installer PendingIntent lacks MODE_BACKGROUND_ACTIVITY_START_ALLOWED under targetSdk 36)",
+      "tracked_issues_prs": []
+    },
+    {
+      "id": "antennapod",
+      "name": "AntennaPod",
+      "role": "podcast_client",
+      "type": "github_release",
+      "repo": "AntennaPod/AntennaPod",
+      "homepage": "https://github.com/AntennaPod/AntennaPod",
+      "pinned_version": "3.13.0",
+      "pinned_date": "2026-11-22T14:12:43Z",
+      "local_customizations": [
+        "apps/ledbeltd/src/com/jellystar/ledbeltd/XiaoyuzhouRssServer.java"
+      ],
+      "notes": "Kept 100% unmodified; integrates with built-in localhost RSS/audio bridge at http://127.0.0.1:8787/.",
+      "tracked_issues_prs": []
+    }
+  ]
+}

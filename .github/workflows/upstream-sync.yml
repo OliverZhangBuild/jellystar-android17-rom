@@ -1,0 +1,77 @@
+name: Upstream Sync Watcher
+
+on:
+  schedule:
+    # Run every Monday at 04:00 UTC (12:00 CST)
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  check-upstreams:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Query all upstream repositories & sync upstreams.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/sync_upstream.py sync-lock --apply --write-report /tmp/upstream_report.md
+          cat /tmp/upstream_report.md
+
+      - name: Check if upstreams.json changed
+        id: diff
+        run: |
+          if git diff --quiet upstreams.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update Upstream Sync Pull Request & Tracking Issue
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          BRANCH="sync/upstream-latest"
+          git checkout -B "$BRANCH"
+          git add upstreams.json
+          git commit -m "chore(upstream): sync latest upstream versions ($(date -u +%Y-%m-%d))"
+          git push --force origin "$BRANCH"
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$EXISTING_PR" ]]; then
+            gh pr edit "$EXISTING_PR" --body-file /tmp/upstream_report.md
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(upstream): sync latest upstream versions" \
+              --body-file /tmp/upstream_report.md
+          fi
+
+          gh label create upstream-sync --color 0E8A16 --description "Automated upstream version sync" --force || true
+          EXISTING_ISSUE="$(gh issue list --label upstream-sync --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$EXISTING_ISSUE" ]]; then
+            gh issue comment "$EXISTING_ISSUE" --body-file /tmp/upstream_report.md
+          else
+            gh issue create \
+              --title "[Upstream Sync] New upstream updates detected / 检测到上游更新" \
+              --label upstream-sync \
+              --body-file /tmp/upstream_report.md
+          fi
