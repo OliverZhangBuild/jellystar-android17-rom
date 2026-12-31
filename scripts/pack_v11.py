@@ -60,7 +60,7 @@ for ext_path, loc_path in bp_specs:
     subprocess.check_call([DEBUGFS, "-R", f"dump {ext_path} {loc_path}", V10_IMG], stderr=subprocess.DEVNULL)
     txt = open(loc_path, "r", encoding="utf-8").read()
     assert "1793547706" in txt, f"Missing 1793547706 in {ext_path}"
-    new_txt = txt.replace("1793547706", "1793547716")
+    new_txt = txt.replace("1793547706", "1793547717")
     if ext_path == "system/build.prop":
         assert "persist.traced.enable=1" in new_txt
         new_txt = new_txt.replace("persist.traced.enable=1", "persist.traced.enable=0")

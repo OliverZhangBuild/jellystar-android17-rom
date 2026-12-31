@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -76,6 +77,11 @@ public final class XiaoyuzhouRssServer {
     private static final Pattern YT_EXT_CHANNEL_HTML_RE = Pattern.compile(
         "\"(?:externalId|channelId|browseId)\":\"(UC[A-Za-z0-9_-]{22})\"");
     private static final Pattern YT_EXPIRE_RE = Pattern.compile("[?&]expire=(\\d{9,12})");
+    private static final Pattern YT_CLEN_RE = Pattern.compile("(?:\\?|&)clen=(\\d+)");
+    private static final Pattern YT_CONTENT_RANGE_TOTAL_RE = Pattern.compile(
+        "bytes\\s+\\d+-\\d+/(\\d+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern YT_UNSATISFIED_RANGE_RE = Pattern.compile(
+        "bytes\\s+\\*/(\\d+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern YT_EP_TITLE_RE = Pattern.compile(
         "(?i)(?:\\bEP\\s*\\d+|第\\s*\\d+\\s*[集期]|#\\d{2,4}\\b|Vol\\.?\\s*\\d+)");
     private static final Pattern YT_REL_TIME_RE = Pattern.compile(
@@ -93,6 +99,21 @@ public final class XiaoyuzhouRssServer {
     private static volatile String ytCustomProxySpec = "";
     private static volatile String ytUserCookie = "";
     private static volatile String ytLastResolveError = "";
+    private static volatile String ytVisitorData = "";
+
+    private static final long RATE_LIMIT_BACKOFF_BASE_MS = 500L;
+    private static final long RATE_LIMIT_BACKOFF_MAX_MS = 5000L;
+    private static final long CLIENT_REJECTION_TTL_MS = 30L * 60L * 1000L;
+    private static final int MAX_TRACKED_REJECTED_VIDEOS = 128;
+
+    private static final Object[] RESOLVE_LOCKS = new Object[32];
+    static {
+        for (int i = 0; i < RESOLVE_LOCKS.length; i++) {
+            RESOLVE_LOCKS[i] = new Object();
+        }
+    }
+
+    private static final Map<String, Map<String, Long>> YT_REJECTED_CLIENTS = new LinkedHashMap<>();
 
     private static final ConcurrentHashMap<String, String> QUERY_TO_CID = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, YtAudioStream> YT_AUDIO_CACHE = new ConcurrentHashMap<>();
@@ -104,6 +125,100 @@ public final class XiaoyuzhouRssServer {
             }
         });
 
+    private static final class YtHttpStatusException extends IOException {
+        final int statusCode;
+        final long retryAfterMs;
+
+        YtHttpStatusException(int statusCode, long retryAfterMs, String message) {
+            super(message);
+            this.statusCode = statusCode;
+            this.retryAfterMs = retryAfterMs;
+        }
+    }
+
+    private static final class YtClientProfile {
+        final String profileKey;
+        final String clientName;
+        final String clientId;
+        final String clientVersion;
+        final String platform;
+        final String userAgent;
+        final String deviceMake;
+        final String deviceModel;
+        final String osName;
+        final String osVersion;
+        final int androidSdkVersion;
+        final boolean authenticated;
+        final boolean includeUserAgentInContext;
+
+        YtClientProfile(String profileKey, String clientName, String clientId, String clientVersion,
+                        String platform, String userAgent, String deviceMake, String deviceModel,
+                        String osName, String osVersion, int androidSdkVersion,
+                        boolean authenticated, boolean includeUserAgentInContext) {
+            this.profileKey = profileKey;
+            this.clientName = clientName;
+            this.clientId = clientId;
+            this.clientVersion = clientVersion;
+            this.platform = platform;
+            this.userAgent = userAgent;
+            this.deviceMake = deviceMake;
+            this.deviceModel = deviceModel;
+            this.osName = osName;
+            this.osVersion = osVersion;
+            this.androidSdkVersion = androidSdkVersion;
+            this.authenticated = authenticated;
+            this.includeUserAgentInContext = includeUserAgentInContext;
+        }
+    }
+
+    // Verified direct clients modeled after NeriPlayer (VISIONOS -> ANDROID_VR -> IOS_PRODUCER)
+    private static final YtClientProfile PROFILE_VISIONOS = new YtClientProfile(
+        "VISIONOS", "VISIONOS", "101", "0.1", "MOBILE",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+            + "(KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+        "Apple", "RealityDevice14,1", "visionOS", "1.3.21O771", 0, false, false);
+
+    private static final YtClientProfile PROFILE_ANDROID_VR = new YtClientProfile(
+        "ANDROID_VR", "ANDROID_VR", "28", "1.65.10", "MOBILE",
+        "com.google.android.apps.youtube.vr.oculus/1.65.10 "
+            + "(Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        "Oculus", "Quest 3", "Android", "12L", 32, false, true);
+
+    private static final YtClientProfile PROFILE_IOS_PRODUCER = new YtClientProfile(
+        "IOS_PRODUCER", "IOS_PRODUCER", "92", "0.147.945", "MOBILE",
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "Apple", "iPhone16,2", "iPhone", "18.3.2.22D82", 0, false, false);
+
+    private static final YtClientProfile PROFILE_TVHTML5 = new YtClientProfile(
+        "TVHTML5", "TVHTML5", "7", "7.20260114.12.00", "TV",
+        "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold "
+            + "(unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+        null, null, null, null, 0, true, true);
+
+    private static final YtClientProfile PROFILE_TVHTML5_LEGACY = new YtClientProfile(
+        "TVHTML5_LEGACY", "TVHTML5", "7", "5.20260114", "TV",
+        "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+        null, null, null, null, 0, true, false);
+
+    private static final class YtAudioCandidate {
+        final String url;
+        final String mimeType;
+        final int mimeScore;
+        final int bitrate;
+        final int sampleRate;
+        final long contentLength;
+
+        YtAudioCandidate(String url, String mimeType, int mimeScore,
+                         int bitrate, int sampleRate, long contentLength) {
+            this.url = url;
+            this.mimeType = mimeType;
+            this.mimeScore = mimeScore;
+            this.bitrate = bitrate;
+            this.sampleRate = sampleRate;
+            this.contentLength = contentLength;
+        }
+    }
+
     private static final class YtAudioStream {
         final String url;
         final String mimeType;
@@ -111,19 +226,33 @@ public final class XiaoyuzhouRssServer {
         final long validUntilEpochSec;
         final Proxy proxy;
         final String userAgent;
+        final String clientKey;
+        final int bitrateKbps;
+        final int sampleRateHz;
+        final boolean tailVerified;
 
         YtAudioStream(String url, String mimeType, long contentLength,
-                      long validUntilEpochSec, Proxy proxy, String userAgent) {
+                      long validUntilEpochSec, Proxy proxy, String userAgent,
+                      String clientKey, int bitrateKbps, int sampleRateHz, boolean tailVerified) {
             this.url = url;
             this.mimeType = mimeType;
             this.contentLength = contentLength;
             this.validUntilEpochSec = validUntilEpochSec;
             this.proxy = proxy;
             this.userAgent = userAgent;
+            this.clientKey = clientKey;
+            this.bitrateKbps = bitrateKbps;
+            this.sampleRateHz = sampleRateHz;
+            this.tailVerified = tailVerified;
         }
 
         boolean isFresh() {
             return (System.currentTimeMillis() / 1000L) + 900L < validUntilEpochSec;
+        }
+
+        YtAudioStream withContentLengthAndTail(long newLen, boolean newTailVerified) {
+            return new YtAudioStream(url, mimeType, newLen, validUntilEpochSec, proxy, userAgent,
+                clientKey, bitrateKbps, sampleRateHz, newTailVerified);
         }
     }
 
@@ -248,6 +377,8 @@ public final class XiaoyuzhouRssServer {
         ytCustomProxySpec = (proxySpec == null) ? "" : proxySpec.trim();
         ytUserCookie = (cookieStr == null) ? "" : cookieStr.trim();
         YT_AUDIO_CACHE.clear();
+        clearRejectedClients();
+        ytVisitorData = "";
         cachedYoutubeProxy = null;
         cachedYoutubeProxyAtMs = 0L;
         Properties p = new Properties();
@@ -352,7 +483,7 @@ public final class XiaoyuzhouRssServer {
             return;
         }
         if ("/health".equals(rawPath)) {
-            byte[] body = "OK jellystar-xyzrssd 1.3\n".getBytes(StandardCharsets.UTF_8);
+            byte[] body = "OK jellystar-xyzrssd 1.4\n".getBytes(StandardCharsets.UTF_8);
             sendResponse(out, 200, "OK", "text/plain; charset=utf-8", body, headOnly);
             return;
         }
@@ -1239,7 +1370,7 @@ public final class XiaoyuzhouRssServer {
             + "lastItems=d.items;renderItems();}"
             + "async function checkYt(){const el=document.getElementById('ytst');el.textContent='正在检测...';"
             + "const r=await fetch('/api/ytcheck');const d=await r.json();"
-            + "el.textContent=(d.ok?'✅ 正常可播 ('+d.mime+' '+Math.round((d.bytes||0)/1048576)+'MB)':'❌ '+d.error)+' | 代理: '+(d.proxy||'直连/路由')+' | Cookie: '+(d.hasCookie?'已配置':'未配置');}"
+            + "el.textContent=(d.ok?'✅ 正常可播 ('+(d.client||'')+' '+d.mime+' '+(d.bitrateKbps?(d.bitrateKbps+'kbps '):'')+Math.round((d.bytes||0)/1048576)+'MB'+(d.tailVerified?' · 尾字节校验通过':'')+')':'❌ '+d.error)+' | 代理: '+(d.proxy||'直连/路由')+' | Cookie: '+(d.hasCookie?'已配置':'未配置');}"
             + "async function saveCfg(){const el=document.getElementById('ytst');const body={proxy:document.getElementById('px').value.trim()};"
             + "const ck=document.getElementById('ck').value.trim();if(ck||confirm('Cookie框为空，是否同时清空已保存Cookie?'))body.cookie=ck;"
             + "const r=await fetch('/api/ytcfg',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});"
@@ -1327,6 +1458,7 @@ public final class XiaoyuzhouRssServer {
                 null,
                 12000);
             JSONObject root = new JSONObject(resp);
+            captureVisitorData(root);
             List<JSONObject> renderers = new ArrayList<>();
             collectChannelRenderers(root, renderers);
             for (JSONObject cr : renderers) {
@@ -1462,6 +1594,7 @@ public final class XiaoyuzhouRssServer {
             null,
             15000);
         JSONObject root = new JSONObject(respStr);
+        captureVisitorData(root);
 
         PodcastChannel ch = new PodcastChannel();
         ch.selfUrl = selfUrl;
@@ -1838,6 +1971,108 @@ public final class XiaoyuzhouRssServer {
         return nowSec - (n * mult);
     }
 
+    private static void captureVisitorData(JSONObject root) {
+        if (root == null) return;
+        JSONObject rc = root.optJSONObject("responseContext");
+        if (rc == null) return;
+        String vd = rc.optString("visitorData", "").trim();
+        if (!vd.isEmpty()) {
+            ytVisitorData = vd;
+        }
+    }
+
+    private static void clearRejectedClients() {
+        synchronized (YT_REJECTED_CLIENTS) {
+            YT_REJECTED_CLIENTS.clear();
+        }
+    }
+
+    private static void recordRejectedClient(String videoId, String clientKey) {
+        if (videoId == null || videoId.isEmpty() || clientKey == null || clientKey.isEmpty()) return;
+        long expireAt = System.currentTimeMillis() + CLIENT_REJECTION_TTL_MS;
+        synchronized (YT_REJECTED_CLIENTS) {
+            Map<String, Long> perVideo = YT_REJECTED_CLIENTS.remove(videoId);
+            if (perVideo == null) {
+                perVideo = new LinkedHashMap<>();
+            }
+            perVideo.put(clientKey, expireAt);
+            YT_REJECTED_CLIENTS.put(videoId, perVideo);
+            while (YT_REJECTED_CLIENTS.size() > MAX_TRACKED_REJECTED_VIDEOS) {
+                String oldest = YT_REJECTED_CLIENTS.keySet().iterator().next();
+                YT_REJECTED_CLIENTS.remove(oldest);
+            }
+        }
+    }
+
+    private static List<YtClientProfile> orderedYoutubePlayerProfiles(String videoId) {
+        List<YtClientProfile> base = new ArrayList<>(5);
+        if (!ytUserCookie.isEmpty()) {
+            base.add(PROFILE_TVHTML5);
+            base.add(PROFILE_TVHTML5_LEGACY);
+        }
+        base.add(PROFILE_VISIONOS);
+        base.add(PROFILE_ANDROID_VR);
+        base.add(PROFILE_IOS_PRODUCER);
+
+        long now = System.currentTimeMillis();
+        List<String> rejected = new ArrayList<>();
+        synchronized (YT_REJECTED_CLIENTS) {
+            Map<String, Long> perVideo = YT_REJECTED_CLIENTS.get(videoId);
+            if (perVideo != null) {
+                perVideo.entrySet().removeIf(e -> e.getValue() <= now);
+                if (perVideo.isEmpty()) {
+                    YT_REJECTED_CLIENTS.remove(videoId);
+                } else {
+                    rejected.addAll(perVideo.keySet());
+                }
+            }
+        }
+        if (rejected.isEmpty()) return base;
+
+        // Move previously 403-rejected clients for this videoId to the back, keeping them as final fallback
+        List<YtClientProfile> preferred = new ArrayList<>(base.size());
+        List<YtClientProfile> deprioritized = new ArrayList<>(base.size());
+        for (YtClientProfile p : base) {
+            if (rejected.contains(p.profileKey)) {
+                deprioritized.add(p);
+            } else {
+                preferred.add(p);
+            }
+        }
+        preferred.addAll(deprioritized);
+        return preferred;
+    }
+
+    private static long parseRetryAfterMs(String headerValue) {
+        if (headerValue == null) return -1L;
+        String trimmed = headerValue.trim();
+        if (trimmed.isEmpty()) return -1L;
+        try {
+            long secs = Long.parseLong(trimmed);
+            return (secs >= 0L) ? (secs * 1000L) : -1L;
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
+
+    private static long computeRateLimitBackoffMs(int statusCode, long retryAfterMs, int priorHits) {
+        if (statusCode != 429 && statusCode != 503) return -1L;
+        if (retryAfterMs >= 0L) {
+            return Math.min(RATE_LIMIT_BACKOFF_MAX_MS, Math.max(0L, retryAfterMs));
+        }
+        int shift = Math.min(Math.max(priorHits, 0), 3);
+        return Math.min(RATE_LIMIT_BACKOFF_MAX_MS, RATE_LIMIT_BACKOFF_BASE_MS << shift);
+    }
+
+    private static void sleepQuietly(long ms) {
+        if (ms <= 0L) return;
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private static String handleYtCheckApi(String videoId) {
         try {
             Proxy activeProxy = getPreferredYoutubeProxy(true);
@@ -1846,9 +2081,14 @@ public final class XiaoyuzhouRssServer {
             o.put("ok", s != null);
             o.put("proxy", describeProxy(activeProxy));
             o.put("hasCookie", !ytUserCookie.isEmpty());
+            o.put("hasVisitorData", !ytVisitorData.isEmpty());
             if (s != null) {
+                o.put("client", s.clientKey);
                 o.put("mime", s.mimeType);
                 o.put("bytes", s.contentLength);
+                o.put("bitrateKbps", s.bitrateKbps);
+                o.put("sampleRateHz", s.sampleRateHz);
+                o.put("tailVerified", s.tailVerified);
             } else {
                 o.put("error", ytLastResolveError.isEmpty() ? "无法解析音频流" : ytLastResolveError);
             }
@@ -1870,37 +2110,79 @@ public final class XiaoyuzhouRssServer {
                 return cached;
             }
         }
-        ytLastResolveError = "";
-        List<Proxy> proxyChain = buildYoutubeProxyChain(forceRefresh);
+        // Coalesce concurrent HEAD + GET resolves for the same videoId
+        Object lock = RESOLVE_LOCKS[(videoId.hashCode() & 0x7FFFFFFF) % RESOLVE_LOCKS.length];
+        synchronized (lock) {
+            if (!forceRefresh) {
+                YtAudioStream cached = YT_AUDIO_CACHE.get(videoId);
+                if (cached != null && cached.isFresh()) {
+                    return cached;
+                }
+            }
+            ytLastResolveError = "";
+            List<Proxy> proxyChain = buildYoutubeProxyChain(forceRefresh);
+            List<YtClientProfile> profiles = orderedYoutubePlayerProfiles(videoId);
 
-        YtAudioStream s = null;
-        for (Proxy px : proxyChain) {
-            Proxy effProxy = (px == Proxy.NO_PROXY) ? null : px;
-            // If user configured their own signed-in YouTube Cookie, try cookie-capable client first
-            if (!ytUserCookie.isEmpty()) {
-                s = queryInnerTubeAudio(
-                    videoId, "TVHTML5", "5.20260707", "7",
-                    "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
-                    null, null, null, null, effProxy, true);
+            int rateLimitHits = 0;
+            for (Proxy px : proxyChain) {
+                Proxy effProxy = (px == Proxy.NO_PROXY) ? null : px;
+                for (YtClientProfile profile : profiles) {
+                    YtAudioStream candidate;
+                    try {
+                        candidate = queryInnerTubeAudio(videoId, profile, effProxy);
+                    } catch (YtHttpStatusException httpErr) {
+                        ytLastResolveError = httpErr.getMessage();
+                        long backoff = computeRateLimitBackoffMs(
+                            httpErr.statusCode, httpErr.retryAfterMs, rateLimitHits);
+                        if (backoff >= 0L) {
+                            rateLimitHits++;
+                            System.err.println("xyzrssd: rate-limited (" + httpErr.statusCode
+                                + ") on " + profile.profileKey + ", backoff=" + backoff + "ms");
+                            sleepQuietly(backoff);
+                        }
+                        continue;
+                    }
+                    if (candidate == null) continue;
+
+                    // NeriPlayer-style tail-byte probe: catch 403-after-first-1MB streams BEFORE caching!
+                    if (candidate.contentLength > 1L) {
+                        int tailCode = probeUpstreamTailByte(candidate);
+                        if (tailCode == 403) {
+                            System.err.println("xyzrssd: tail probe 403 rejected " + profile.profileKey
+                                + " for " + videoId + ", trying next client");
+                            recordRejectedClient(videoId, profile.profileKey);
+                            ytLastResolveError = profile.profileKey + " tail 403";
+                            continue;
+                        }
+                        if (tailCode == 206 || tailCode == 200) {
+                            candidate = candidate.withContentLengthAndTail(candidate.contentLength, true);
+                        }
+                    }
+
+                    YT_AUDIO_CACHE.put(videoId, candidate);
+                    return candidate;
+                }
             }
-            if (s == null) {
-                s = queryInnerTubeAudio(
-                    videoId, "IOS_PRODUCER", "0.147.945", "92",
-                    "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-                    "Apple", "iPhone16,2", "iPhone", "18.3.2.22D82", effProxy, false);
-            }
-            if (s == null) {
-                s = queryInnerTubeAudio(
-                    videoId, "VISIONOS", "1.02", "101",
-                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-                    "Apple", "RealityDevice17,1", "visionOS", "26.5.23O471", effProxy, false);
-            }
-            if (s != null) break;
+            return null;
         }
-        if (s != null) {
-            YT_AUDIO_CACHE.put(videoId, s);
+    }
+
+    private static int probeUpstreamTailByte(YtAudioStream stream) {
+        long lastByte = stream.contentLength - 1L;
+        if (lastByte <= 0L) return -1;
+        HttpURLConnection conn = null;
+        try {
+            conn = openUpstreamAudioConn(
+                stream.url, "bytes=" + lastByte + "-" + lastByte, false,
+                stream.proxy, stream.userAgent, 6000, 8000);
+            int code = conn.getResponseCode();
+            return code;
+        } catch (IOException ignored) {
+            // Network timeout or hiccup does not prove the URL is rejected
+            return -1;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
-        return s;
     }
 
     private static List<Proxy> buildYoutubeProxyChain(boolean forceProbe) {
@@ -1917,25 +2199,51 @@ public final class XiaoyuzhouRssServer {
         return chain;
     }
 
-    private static String buildSapisidAuthHeader(String cookieStr) {
+    private static String appendYouTubeConsentCookie(String cookieStr) {
+        if (cookieStr == null || cookieStr.trim().isEmpty()) return "SOCS=CAI";
+        if (cookieStr.contains("SOCS=")) return cookieStr.trim();
+        return cookieStr.trim() + "; SOCS=CAI";
+    }
+
+    private static String buildSapisidAuthHeader(String cookieStr, String origin) {
         if (cookieStr == null || cookieStr.isEmpty()) return null;
         String sapisid = extractCookieValue(cookieStr, "SAPISID");
         if (sapisid == null) sapisid = extractCookieValue(cookieStr, "__Secure-3PAPISID");
         if (sapisid == null) sapisid = extractCookieValue(cookieStr, "__Secure-1PAPISID");
-        if (sapisid == null || sapisid.isEmpty()) return null;
-        try {
-            long ts = System.currentTimeMillis() / 1000L;
-            String input = ts + " " + sapisid + " https://www.youtube.com";
-            MessageDigest md = MessageDigest.getInstance("SHA-1");
-            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(40);
-            for (byte b : digest) {
-                hex.append(String.format(Locale.US, "%02x", b & 0xFF));
-            }
-            return "SAPISIDHASH " + ts + "_" + hex;
-        } catch (Exception e) {
+        if (sapisid == null) sapisid = extractCookieValue(cookieStr, "APISID");
+        String sapisid1P = extractCookieValue(cookieStr, "__Secure-1PAPISID");
+        String sapisid3P = extractCookieValue(cookieStr, "__Secure-3PAPISID");
+        if ((sapisid == null || sapisid.isEmpty())
+                && (sapisid1P == null || sapisid1P.isEmpty())
+                && (sapisid3P == null || sapisid3P.isEmpty())) {
             return null;
         }
+        long ts = System.currentTimeMillis() / 1000L;
+        StringBuilder sb = new StringBuilder(192);
+        if (sapisid != null && !sapisid.isEmpty()) {
+            appendSidHashScheme(sb, "SAPISIDHASH", sapisid, origin, ts);
+        }
+        if (sapisid1P != null && !sapisid1P.isEmpty()) {
+            appendSidHashScheme(sb, "SAPISID1PHASH", sapisid1P, origin, ts);
+        }
+        if (sapisid3P != null && !sapisid3P.isEmpty()) {
+            appendSidHashScheme(sb, "SAPISID3PHASH", sapisid3P, origin, ts);
+        }
+        return sb.length() > 0 ? sb.toString() : null;
+    }
+
+    private static void appendSidHashScheme(StringBuilder sb, String scheme, String sid,
+                                            String origin, long ts) {
+        try {
+            String input = ts + " " + sid + " " + origin;
+            MessageDigest md = MessageDigest.getInstance("SHA-1");
+            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(scheme).append(' ').append(ts).append('_');
+            for (byte b : digest) {
+                sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+            }
+        } catch (Exception ignored) {}
     }
 
     private static String extractCookieValue(String cookieStr, String key) {
@@ -1949,95 +2257,205 @@ public final class XiaoyuzhouRssServer {
         return null;
     }
 
-    private static YtAudioStream queryInnerTubeAudio(String videoId, String clientName, String clientVersion,
-                                                     String clientIdHdr, String ua, String make, String model,
-                                                     String osName, String osVer, Proxy proxy, boolean useUserCookie) {
-        try {
-            JSONObject client = new JSONObject()
-                .put("clientName", clientName)
-                .put("clientVersion", clientVersion)
-                .put("hl", "zh-TW");
-            if (make != null) client.put("deviceMake", make);
-            if (model != null) client.put("deviceModel", model);
-            if (osName != null) client.put("osName", osName);
-            if (osVer != null) client.put("osVersion", osVer);
-            JSONObject payload = new JSONObject()
-                .put("videoId", videoId)
-                .put("context", new JSONObject().put("client", client));
+    private static long resolveQueryContentLength(String url) {
+        if (url == null || url.isEmpty()) return 0L;
+        Matcher m = YT_CLEN_RE.matcher(url);
+        if (m.find()) {
+            try {
+                long v = Long.parseLong(m.group(1));
+                if (v > 0L) return v;
+            } catch (NumberFormatException ignored) {}
+        }
+        return 0L;
+    }
 
-            String cookieHdr = useUserCookie ? ytUserCookie : null;
-            String authHdr = useUserCookie ? buildSapisidAuthHeader(ytUserCookie) : null;
+    private static long parseContentRangeTotal(String contentRange) {
+        if (contentRange == null || contentRange.isEmpty()) return 0L;
+        Matcher m = YT_CONTENT_RANGE_TOTAL_RE.matcher(contentRange.trim());
+        if (m.find()) {
+            try {
+                long v = Long.parseLong(m.group(1));
+                if (v > 0L) return v;
+            } catch (NumberFormatException ignored) {}
+        }
+        return 0L;
+    }
+
+    private static long parseUnsatisfiedRangeTotal(String contentRange) {
+        if (contentRange == null || contentRange.isEmpty()) return 0L;
+        Matcher m = YT_UNSATISFIED_RANGE_RE.matcher(contentRange.trim());
+        if (m.find()) {
+            try {
+                long v = Long.parseLong(m.group(1));
+                if (v > 0L) return v;
+            } catch (NumberFormatException ignored) {}
+        }
+        return 0L;
+    }
+
+    private static int mimePreferenceScore(String mime) {
+        if (mime == null) return 0;
+        String m = mime.toLowerCase(Locale.US);
+        if ("audio/mp4".equals(m) || "audio/m4a".equals(m) || "audio/aac".equals(m)) return 2;
+        if ("audio/webm".equals(m)) return 1;
+        return 0;
+    }
+
+    private static YtAudioCandidate selectBestAudioCandidate(List<YtAudioCandidate> all) {
+        if (all == null || all.isEmpty()) return null;
+        List<YtAudioCandidate> m4a = new ArrayList<>();
+        List<YtAudioCandidate> others = new ArrayList<>();
+        for (YtAudioCandidate c : all) {
+            if (c.mimeScore == 2) m4a.add(c);
+            else others.add(c);
+        }
+        // Hard preference for M4A/MP4/AAC for AntennaPod seek & container compatibility
+        List<YtAudioCandidate> pool = !m4a.isEmpty() ? m4a : others;
+        pool.sort((a, b) -> {
+            int cmp = Integer.compare(a.bitrate, b.bitrate);
+            if (cmp != 0) return cmp;
+            cmp = Integer.compare(a.sampleRate, b.sampleRate);
+            if (cmp != 0) return cmp;
+            return Long.compare(a.contentLength, b.contentLength);
+        });
+        // NeriPlayer HIGH tier: prefer smallest candidate >= 128 kbps (standard itag 140 AAC-LC),
+        // falling back to highest available below 128 kbps if none reach 128 kbps
+        for (YtAudioCandidate c : pool) {
+            if (c.bitrate >= 128_000) return c;
+        }
+        return pool.get(pool.size() - 1);
+    }
+
+    private static void collectDirectAudioCandidates(JSONArray fmts, List<YtAudioCandidate> out) {
+        if (fmts == null) return;
+        for (int i = 0; i < fmts.length(); i++) {
+            JSONObject f = fmts.optJSONObject(i);
+            if (f == null) continue;
+            String url = f.optString("url", "").trim();
+            String rawMime = f.optString("mimeType", "").trim();
+            if (url.isEmpty() || !rawMime.startsWith("audio/")) continue;
+            int semi = rawMime.indexOf(';');
+            String mime = (semi > 0) ? rawMime.substring(0, semi).trim() : rawMime;
+            int bitrate = f.optInt("bitrate", 0);
+            if (bitrate <= 0) bitrate = f.optInt("averageBitrate", 0);
+            int sampleRate = 0;
+            try {
+                String sr = f.optString("audioSampleRate", "0").trim();
+                if (!sr.isEmpty()) sampleRate = Integer.parseInt(sr);
+            } catch (NumberFormatException ignored) {}
+            long len = 0L;
+            try {
+                String cl = f.optString("contentLength", "0").trim();
+                if (!cl.isEmpty()) len = Long.parseLong(cl);
+            } catch (NumberFormatException ignored) {}
+            if (len <= 0L) {
+                len = resolveQueryContentLength(url);
+            }
+            out.add(new YtAudioCandidate(url, mime, mimePreferenceScore(mime), bitrate, sampleRate, len));
+        }
+    }
+
+    private static String ensureGfeUserAgent(String ua) {
+        if (ua == null || ua.isEmpty()) return "";
+        return ua.contains("gzip(gfe)") ? ua : (ua + ",gzip(gfe)");
+    }
+
+    private static YtAudioStream queryInnerTubeAudio(String videoId, YtClientProfile profile, Proxy proxy)
+            throws YtHttpStatusException {
+        try {
+            int utcOffsetMinutes = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
+            JSONObject client = new JSONObject()
+                .put("clientName", profile.clientName)
+                .put("clientVersion", profile.clientVersion)
+                .put("platform", profile.platform)
+                .put("hl", "zh-TW")
+                .put("gl", "TW")
+                .put("utcOffsetMinutes", utcOffsetMinutes);
+            String vd = ytVisitorData;
+            if (vd != null && !vd.isEmpty()) {
+                client.put("visitorData", vd);
+            }
+            if (profile.includeUserAgentInContext && profile.userAgent != null && !profile.userAgent.isEmpty()) {
+                client.put("userAgent", ensureGfeUserAgent(profile.userAgent));
+            }
+            if (profile.deviceMake != null) client.put("deviceMake", profile.deviceMake);
+            if (profile.deviceModel != null) client.put("deviceModel", profile.deviceModel);
+            if (profile.osName != null) client.put("osName", profile.osName);
+            if (profile.osVersion != null) client.put("osVersion", profile.osVersion);
+            if (profile.androidSdkVersion > 0) client.put("androidSdkVersion", profile.androidSdkVersion);
+
+            JSONObject requestCtx = new JSONObject()
+                .put("useSsl", true)
+                .put("internalExperimentFlags", new JSONArray())
+                .put("consistencyTokenJars", new JSONArray());
+            JSONObject context = new JSONObject()
+                .put("client", client)
+                .put("request", requestCtx)
+                .put("user", new JSONObject().put("lockedSafetyMode", false));
+
+            JSONObject payload = new JSONObject()
+                .put("context", context)
+                .put("videoId", videoId)
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true);
+
+            String origin = "https://www.youtube.com";
+            String cookieHdr = (profile.authenticated && !ytUserCookie.isEmpty())
+                ? appendYouTubeConsentCookie(ytUserCookie) : null;
+            String authHdr = (profile.authenticated && !ytUserCookie.isEmpty())
+                ? buildSapisidAuthHeader(ytUserCookie, origin) : null;
 
             String resp = httpPostJsonVia(
-                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                origin + "/youtubei/v1/player?prettyPrint=false&id=" + videoId,
                 payload.toString(),
-                ua,
-                clientIdHdr,
-                clientVersion,
+                profile.userAgent,
+                profile.clientId,
+                profile.clientVersion,
+                vd,
                 cookieHdr,
                 authHdr,
+                true,
                 12000,
                 proxy);
             JSONObject root = new JSONObject(resp);
+            captureVisitorData(root);
+
             JSONObject ps = root.optJSONObject("playabilityStatus");
             if (ps != null) {
                 String st = ps.optString("status", "");
                 if (!"OK".equals(st)) {
                     String reason = ps.optString("reason", "");
                     ytLastResolveError = st + (reason.isEmpty() ? "" : (": " + reason));
-                    System.err.println("xyzrssd: InnerTube " + clientName + " playability=" + ytLastResolveError);
+                    System.err.println("xyzrssd: InnerTube " + profile.profileKey + " playability=" + ytLastResolveError);
                 }
             }
             JSONObject sd = root.optJSONObject("streamingData");
             if (sd == null) return null;
-            JSONArray fmts = sd.optJSONArray("adaptiveFormats");
-            if (fmts == null || fmts.length() == 0) return null;
 
-            String bestUrl = null;
-            String bestMime = "audio/mp4";
-            long bestLen = 0L;
-            int bestScore = -1;
-
-            for (int i = 0; i < fmts.length(); i++) {
-                JSONObject f = fmts.optJSONObject(i);
-                if (f == null) continue;
-                String url = f.optString("url", "");
-                String mime = f.optString("mimeType", "");
-                if (url.isEmpty() || !mime.startsWith("audio/")) continue;
-                int itag = f.optInt("itag", 0);
-                int bitrate = f.optInt("bitrate", 0);
-                int score;
-                if (itag == 140) {
-                    score = 1_000_000_000; // Prefer standard 128kbps AAC-LC m4a
-                } else if (mime.startsWith("audio/mp4")) {
-                    score = 500_000_000 + bitrate;
-                } else {
-                    score = 100_000_000 + bitrate;
-                }
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestUrl = url;
-                    int semi = mime.indexOf(';');
-                    bestMime = (semi > 0) ? mime.substring(0, semi).trim() : mime.trim();
-                    try {
-                        bestLen = Long.parseLong(f.optString("contentLength", "0"));
-                    } catch (NumberFormatException ignored) {
-                        bestLen = 0L;
-                    }
-                }
+            List<YtAudioCandidate> candidates = new ArrayList<>();
+            collectDirectAudioCandidates(sd.optJSONArray("adaptiveFormats"), candidates);
+            if (candidates.isEmpty()) {
+                collectDirectAudioCandidates(sd.optJSONArray("formats"), candidates);
             }
-            if (bestUrl == null) return null;
+            YtAudioCandidate best = selectBestAudioCandidate(candidates);
+            if (best == null) return null;
+
             long validUntil = (System.currentTimeMillis() / 1000L) + 7200L;
-            Matcher mExp = YT_EXPIRE_RE.matcher(bestUrl);
+            Matcher mExp = YT_EXPIRE_RE.matcher(best.url);
             if (mExp.find()) {
                 try {
                     validUntil = Long.parseLong(mExp.group(1));
                 } catch (NumberFormatException ignored) {}
             }
-            return new YtAudioStream(bestUrl, bestMime, bestLen, validUntil, proxy, ua);
+            int bitrateKbps = (best.bitrate > 0) ? ((best.bitrate + 500) / 1000) : 0;
+            return new YtAudioStream(
+                best.url, best.mimeType, best.contentLength, validUntil, proxy,
+                profile.userAgent, profile.profileKey, bitrateKbps, best.sampleRate, false);
+        } catch (YtHttpStatusException httpErr) {
+            throw httpErr;
         } catch (Exception e) {
             ytLastResolveError = e.getMessage();
-            System.err.println("xyzrssd: InnerTube " + clientName + " err (" + videoId + "): " + e.getMessage());
+            System.err.println("xyzrssd: InnerTube " + profile.profileKey + " err (" + videoId + "): " + e.getMessage());
             return null;
         }
     }
@@ -2115,14 +2533,17 @@ public final class XiaoyuzhouRssServer {
                                        String ytClientNameId, String ytClientVersion, int timeoutMs) throws IOException {
         Proxy pref = getPreferredYoutubeProxy(false);
         try {
-            return httpPostJsonVia(urlStr, jsonBody, ua, ytClientNameId, ytClientVersion, null, null, timeoutMs, pref);
+            return httpPostJsonVia(
+                urlStr, jsonBody, ua, ytClientNameId, ytClientVersion, ytVisitorData, null, null, false, timeoutMs, pref);
         } catch (IOException err) {
             if (pref != null) {
-                return httpPostJsonVia(urlStr, jsonBody, ua, ytClientNameId, ytClientVersion, null, null, timeoutMs, null);
+                return httpPostJsonVia(
+                    urlStr, jsonBody, ua, ytClientNameId, ytClientVersion, ytVisitorData, null, null, false, timeoutMs, null);
             }
             Proxy fallbackProxy = detectLocalAndroidProxy(true);
             if (fallbackProxy != null) {
-                return httpPostJsonVia(urlStr, jsonBody, ua, ytClientNameId, ytClientVersion, null, null, timeoutMs, fallbackProxy);
+                return httpPostJsonVia(
+                    urlStr, jsonBody, ua, ytClientNameId, ytClientVersion, ytVisitorData, null, null, false, timeoutMs, fallbackProxy);
             }
             throw err;
         }
@@ -2130,8 +2551,8 @@ public final class XiaoyuzhouRssServer {
 
     private static String httpPostJsonVia(String urlStr, String jsonBody, String ua,
                                           String ytClientNameId, String ytClientVersion,
-                                          String cookieHdr, String authHdr,
-                                          int timeoutMs, Proxy proxy) throws IOException {
+                                          String visitorData, String cookieHdr, String authHdr,
+                                          boolean isPlayerApi, int timeoutMs, Proxy proxy) throws IOException {
         HttpURLConnection conn = openYoutubeConnection(urlStr, proxy);
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
@@ -2139,6 +2560,9 @@ public final class XiaoyuzhouRssServer {
         conn.setReadTimeout(timeoutMs);
         conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
         conn.setRequestProperty("Accept", "application/json");
+        conn.setRequestProperty("Accept-Language", "zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7");
+        conn.setRequestProperty("Origin", "https://www.youtube.com");
+        conn.setRequestProperty("Referer", "https://www.youtube.com/");
         conn.setRequestProperty("Connection", "close");
         conn.setRequestProperty("User-Agent", ua);
         if (ytClientNameId != null) {
@@ -2147,13 +2571,20 @@ public final class XiaoyuzhouRssServer {
         if (ytClientVersion != null) {
             conn.setRequestProperty("X-YouTube-Client-Version", ytClientVersion);
         }
+        if (isPlayerApi) {
+            conn.setRequestProperty("X-Goog-Api-Format-Version", "2");
+        }
+        if (visitorData != null && !visitorData.isEmpty()) {
+            conn.setRequestProperty("X-Goog-Visitor-Id", visitorData);
+        }
         if (cookieHdr != null && !cookieHdr.isEmpty()) {
             conn.setRequestProperty("Cookie", cookieHdr);
-            conn.setRequestProperty("Origin", "https://www.youtube.com");
-            conn.setRequestProperty("Referer", "https://www.youtube.com/");
+            conn.setRequestProperty("X-Goog-AuthUser", "0");
+            conn.setRequestProperty("X-Youtube-Bootstrap-Logged-In", "true");
         }
         if (authHdr != null && !authHdr.isEmpty()) {
             conn.setRequestProperty("Authorization", authHdr);
+            conn.setRequestProperty("X-Origin", "https://www.youtube.com");
         }
         byte[] outBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
         conn.setFixedLengthStreamingMode(outBytes.length);
@@ -2163,7 +2594,8 @@ public final class XiaoyuzhouRssServer {
             }
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
-                throw new IOException("HTTP POST " + code + " for " + urlStr);
+                long retryAfterMs = parseRetryAfterMs(conn.getHeaderField("Retry-After"));
+                throw new YtHttpStatusException(code, retryAfterMs, "HTTP POST " + code + " for " + urlStr);
             }
             try (InputStream is = conn.getInputStream()) {
                 ByteArrayOutputStream bos = new ByteArrayOutputStream(32768);
@@ -2179,7 +2611,9 @@ public final class XiaoyuzhouRssServer {
         }
     }
 
-    private static final long YT_CHUNK_BYTES = 2L * 1024L * 1024L; // 2 MB anti-throttle Range chunks
+    // NeriPlayer ResumableHttpRangeSupport defaults: 1 MB preferred chunk, halving down to 128 KB on drops/416
+    private static final long YT_DEFAULT_CHUNK_BYTES = 1024L * 1024L;
+    private static final long YT_MIN_CHUNK_BYTES = 128L * 1024L;
 
     private static long[] parseClientRange(String rangeHeader, long totalLen) {
         if (rangeHeader == null || !rangeHeader.startsWith("bytes=") || totalLen <= 0L) return null;
@@ -2208,6 +2642,30 @@ public final class XiaoyuzhouRssServer {
         }
     }
 
+    private static long probeTotalContentLength(YtAudioStream stream) {
+        long fromQuery = resolveQueryContentLength(stream.url);
+        if (fromQuery > 0L) return fromQuery;
+        HttpURLConnection conn = null;
+        try {
+            conn = openUpstreamAudioConn(stream.url, "bytes=0-0", false, stream.proxy, stream.userAgent, 8000, 10000);
+            int code = conn.getResponseCode();
+            if (code == 206) {
+                long total = parseContentRangeTotal(conn.getHeaderField("Content-Range"));
+                if (total > 0L) return total;
+            } else if (code == 200) {
+                String cl = conn.getHeaderField("Content-Length");
+                if (cl != null && !cl.trim().isEmpty()) {
+                    long total = Long.parseLong(cl.trim());
+                    if (total > 0L) return total;
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return 0L;
+    }
+
     private static void streamYoutubeAudioToClient(OutputStream out, String videoId,
                                                    String rangeHeader, boolean headOnly,
                                                    boolean forceRefresh) throws IOException {
@@ -2219,6 +2677,15 @@ public final class XiaoyuzhouRssServer {
             sendResponse(out, 502, "Bad Gateway", "text/plain; charset=utf-8",
                 msg.getBytes(StandardCharsets.UTF_8), headOnly);
             return;
+        }
+
+        // If JSON and URL clen= did not provide contentLength, probe 0-0 once so we can still run chunked Range streaming
+        if (stream.contentLength <= 0L) {
+            long discovered = probeTotalContentLength(stream);
+            if (discovered > 0L) {
+                stream = stream.withContentLengthAndTail(discovered, stream.tailVerified);
+                YT_AUDIO_CACHE.put(videoId, stream);
+            }
         }
 
         // Fast path for HEAD when we already know exact contentLength & mimeType
@@ -2243,7 +2710,7 @@ public final class XiaoyuzhouRssServer {
             return;
         }
 
-        // If total length is known, stream in 2 MB Range chunks for full unthrottled CDN speed + auto-resume!
+        // Adaptive resumable chunked Range streaming (1 MB -> 512 KB -> 256 KB -> 128 KB) modeled after NeriPlayer
         if (stream.contentLength > 0L) {
             long totalLen = stream.contentLength;
             long[] rng = parseClientRange(rangeHeader, totalLen);
@@ -2253,98 +2720,175 @@ public final class XiaoyuzhouRssServer {
             long outContentLen = reqEnd - reqStart + 1L;
 
             long pos = reqStart;
+            long currentChunkSize = YT_DEFAULT_CHUNK_BYTES;
             boolean headersSent = false;
+            int zeroProgressFailures = 0;
+            int rateLimitHits = 0;
+            IOException lastErr = null;
             byte[] buf = new byte[32768];
 
             while (pos <= reqEnd) {
-                long chunkEnd = Math.min(reqEnd, pos + YT_CHUNK_BYTES - 1L);
-                boolean chunkDone = false;
-                IOException lastErr = null;
-
-                for (int retry = 0; retry < 3; retry++) {
-                    if (pos > chunkEnd) {
-                        chunkDone = true;
-                        break;
+                if (zeroProgressFailures >= 4) {
+                    if (!headersSent) {
+                        String msg = "502 Upstream Error: "
+                            + (lastErr != null ? lastErr.getMessage() : "connection closed") + "\n";
+                        sendResponse(out, 502, "Bad Gateway", "text/plain; charset=utf-8",
+                            msg.getBytes(StandardCharsets.UTF_8), false);
                     }
-                    String chunkRange = "bytes=" + pos + "-" + chunkEnd;
-                    HttpURLConnection conn = null;
-                    try {
-                        if (retry > 0) {
+                    return;
+                }
+
+                long chunkEnd = Math.min(reqEnd, pos + currentChunkSize - 1L);
+                String chunkRange = "bytes=" + pos + "-" + chunkEnd;
+                HttpURLConnection conn = null;
+                try {
+                    conn = openUpstreamAudioConn(
+                        stream.url, chunkRange, false, stream.proxy, stream.userAgent, 12000, 20000);
+                    int code = conn.getResponseCode();
+
+                    if (code == 416) {
+                        long unsatisfiedTotal = parseUnsatisfiedRangeTotal(conn.getHeaderField("Content-Range"));
+                        if (unsatisfiedTotal > 0L && pos >= unsatisfiedTotal) {
+                            break;
+                        }
+                        lastErr = new IOException("Upstream HTTP 416 at " + pos);
+                        currentChunkSize = Math.max(YT_MIN_CHUNK_BYTES, currentChunkSize / 2L);
+                        zeroProgressFailures++;
+                        continue;
+                    }
+                    if (code == 429 || code == 503) {
+                        long retryAfterMs = parseRetryAfterMs(conn.getHeaderField("Retry-After"));
+                        long backoff = computeRateLimitBackoffMs(code, retryAfterMs, rateLimitHits++);
+                        lastErr = new IOException("Upstream HTTP " + code);
+                        currentChunkSize = Math.max(YT_MIN_CHUNK_BYTES, currentChunkSize / 2L);
+                        zeroProgressFailures++;
+                        sleepQuietly(backoff);
+                        continue;
+                    }
+                    if (code == 401 || code == 403) {
+                        lastErr = new IOException("Upstream HTTP " + code + " (" + stream.clientKey + ")");
+                        recordRejectedClient(videoId, stream.clientKey);
+                        YT_AUDIO_CACHE.remove(videoId);
+                        YtAudioStream refreshed = resolveYoutubeAudioStream(videoId, true);
+                        if (refreshed != null && refreshed.url != null) {
+                            if (headersSent && refreshed.contentLength > 0L && refreshed.contentLength != totalLen) {
+                                return; // Avoid splicing bytes from a different container/encoding
+                            }
+                            stream = refreshed;
+                            if (!headersSent && refreshed.contentLength > 0L && refreshed.contentLength != totalLen) {
+                                totalLen = refreshed.contentLength;
+                                rng = parseClientRange(rangeHeader, totalLen);
+                                isPartial = (rng != null);
+                                reqStart = isPartial ? rng[0] : 0L;
+                                reqEnd = isPartial ? rng[1] : (totalLen - 1L);
+                                outContentLen = reqEnd - reqStart + 1L;
+                                pos = reqStart;
+                            }
+                        }
+                        zeroProgressFailures++;
+                        continue;
+                    }
+                    if (code >= 500) {
+                        lastErr = new IOException("Upstream HTTP " + code);
+                        currentChunkSize = Math.max(YT_MIN_CHUNK_BYTES, currentChunkSize / 2L);
+                        zeroProgressFailures++;
+                        if (zeroProgressFailures >= 2) {
+                            YT_AUDIO_CACHE.remove(videoId);
                             YtAudioStream refreshed = resolveYoutubeAudioStream(videoId, true);
                             if (refreshed != null && refreshed.url != null) {
                                 stream = refreshed;
                             }
                         }
-                        conn = openUpstreamAudioConn(stream.url, chunkRange, false, stream.proxy, stream.userAgent);
-                        int code = conn.getResponseCode();
-                        if (code == 401 || code == 403 || code >= 500) {
-                            lastErr = new IOException("Upstream HTTP " + code);
-                            continue;
-                        }
-                        if (code != 200 && code != 206) {
-                            if (!headersSent) {
-                                sendResponse(out, 502, "Bad Gateway", "text/plain; charset=utf-8",
-                                    ("Upstream HTTP " + code + "\n").getBytes(StandardCharsets.UTF_8), false);
-                            }
-                            return;
-                        }
+                        continue;
+                    }
+                    if (code != 200 && code != 206) {
                         if (!headersSent) {
-                            String ct = conn.getHeaderField("Content-Type");
-                            if (ct == null || ct.isEmpty()) ct = stream.mimeType;
-                            StringBuilder hdr = new StringBuilder(256);
-                            hdr.append("HTTP/1.1 ").append(isPartial ? "206 Partial Content" : "200 OK").append("\r\n");
-                            hdr.append("Content-Type: ").append(ct).append("\r\n");
-                            hdr.append("Accept-Ranges: bytes\r\n");
-                            hdr.append("Content-Length: ").append(outContentLen).append("\r\n");
-                            if (isPartial) {
-                                hdr.append("Content-Range: bytes ").append(reqStart).append('-').append(reqEnd)
-                                   .append('/').append(totalLen).append("\r\n");
-                            }
-                            hdr.append("Cache-Control: no-store\r\n");
-                            hdr.append("Connection: close\r\n\r\n");
-                            out.write(hdr.toString().getBytes(StandardCharsets.US_ASCII));
-                            out.flush();
-                            headersSent = true;
+                            sendResponse(out, 502, "Bad Gateway", "text/plain; charset=utf-8",
+                                ("Upstream HTTP " + code + "\n").getBytes(StandardCharsets.UTF_8), false);
                         }
-                        long expectedChunkBytes = chunkEnd - pos + 1L;
-                        long copiedInChunk = 0L;
-                        try (InputStream is = conn.getInputStream()) {
-                            int n;
-                            while (copiedInChunk < expectedChunkBytes && (n = is.read(buf)) != -1) {
-                                int toWrite = (int) Math.min((long) n, expectedChunkBytes - copiedInChunk);
-                                try {
-                                    out.write(buf, 0, toWrite);
-                                } catch (IOException clientClosed) {
-                                    // Client (e.g. ExoPlayer seek or download cancel) closed socket normally
-                                    return;
-                                }
-                                copiedInChunk += toWrite;
-                                pos += toWrite;
-                            }
-                            out.flush();
-                        }
-                        if (pos > chunkEnd) {
-                            chunkDone = true;
-                            break;
-                        }
-                        lastErr = new IOException("Short read on chunk at byte " + pos);
-                    } catch (IOException upstreamErr) {
-                        lastErr = upstreamErr;
-                        if (retry == 0) {
-                            YT_AUDIO_CACHE.remove(videoId);
-                        }
-                    } finally {
-                        if (conn != null) conn.disconnect();
+                        return;
                     }
-                }
+                    // Guard against a proxy stripping Range and returning full 200 from byte 0 when pos > 0
+                    if (code == 200 && pos > 0L) {
+                        lastErr = new IOException("Proxy ignored Range header at byte " + pos);
+                        zeroProgressFailures++;
+                        YT_AUDIO_CACHE.remove(videoId);
+                        YtAudioStream refreshed = resolveYoutubeAudioStream(videoId, true);
+                        if (refreshed != null && refreshed.url != null) {
+                            stream = refreshed;
+                        }
+                        continue;
+                    }
 
-                if (!chunkDone) {
                     if (!headersSent) {
-                        String msg = "502 Upstream Error: " + (lastErr != null ? lastErr.getMessage() : "connection closed") + "\n";
-                        sendResponse(out, 502, "Bad Gateway", "text/plain; charset=utf-8",
-                            msg.getBytes(StandardCharsets.UTF_8), false);
+                        String ct = conn.getHeaderField("Content-Type");
+                        if (ct == null || ct.isEmpty()) ct = stream.mimeType;
+                        StringBuilder hdr = new StringBuilder(256);
+                        hdr.append("HTTP/1.1 ").append(isPartial ? "206 Partial Content" : "200 OK").append("\r\n");
+                        hdr.append("Content-Type: ").append(ct).append("\r\n");
+                        hdr.append("Accept-Ranges: bytes\r\n");
+                        hdr.append("Content-Length: ").append(outContentLen).append("\r\n");
+                        if (isPartial) {
+                            hdr.append("Content-Range: bytes ").append(reqStart).append('-').append(reqEnd)
+                               .append('/').append(totalLen).append("\r\n");
+                        }
+                        hdr.append("Cache-Control: no-store\r\n");
+                        hdr.append("Connection: close\r\n\r\n");
+                        out.write(hdr.toString().getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                        headersSent = true;
                     }
-                    return;
+
+                    long expectedChunkBytes = chunkEnd - pos + 1L;
+                    long copiedInChunk = 0L;
+                    try (InputStream is = conn.getInputStream()) {
+                        int n;
+                        while (copiedInChunk < expectedChunkBytes && (n = is.read(buf)) != -1) {
+                            int toWrite = (int) Math.min((long) n, expectedChunkBytes - copiedInChunk);
+                            try {
+                                out.write(buf, 0, toWrite);
+                            } catch (IOException clientClosed) {
+                                // Client (e.g. ExoPlayer seek or download cancel) closed socket normally
+                                return;
+                            }
+                            copiedInChunk += toWrite;
+                            pos += toWrite;
+                        }
+                        out.flush();
+                    }
+
+                    if (copiedInChunk > 0L) {
+                        zeroProgressFailures = 0;
+                        rateLimitHits = 0;
+                        if (pos <= chunkEnd) {
+                            // Short read mid-chunk: step down chunk size for stability and resume seamlessly from exact pos
+                            currentChunkSize = Math.max(YT_MIN_CHUNK_BYTES, currentChunkSize / 2L);
+                        }
+                    } else {
+                        lastErr = new IOException("Zero-byte EOF on chunk at byte " + pos);
+                        currentChunkSize = Math.max(YT_MIN_CHUNK_BYTES, currentChunkSize / 2L);
+                        zeroProgressFailures++;
+                        if (zeroProgressFailures >= 2) {
+                            YT_AUDIO_CACHE.remove(videoId);
+                            YtAudioStream refreshed = resolveYoutubeAudioStream(videoId, true);
+                            if (refreshed != null && refreshed.url != null) {
+                                stream = refreshed;
+                            }
+                        }
+                    }
+                } catch (IOException upstreamErr) {
+                    lastErr = upstreamErr;
+                    currentChunkSize = Math.max(YT_MIN_CHUNK_BYTES, currentChunkSize / 2L);
+                    zeroProgressFailures++;
+                    if (zeroProgressFailures >= 2) {
+                        YT_AUDIO_CACHE.remove(videoId);
+                        YtAudioStream refreshed = resolveYoutubeAudioStream(videoId, true);
+                        if (refreshed != null && refreshed.url != null) {
+                            stream = refreshed;
+                        }
+                    }
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
             }
             return;
@@ -2358,9 +2902,14 @@ public final class XiaoyuzhouRssServer {
             }
             HttpURLConnection conn = null;
             try {
-                conn = openUpstreamAudioConn(stream.url, rangeHeader, headOnly, stream.proxy, stream.userAgent);
+                conn = openUpstreamAudioConn(
+                    stream.url, rangeHeader, headOnly, stream.proxy, stream.userAgent, 12000, 20000);
                 int code = conn.getResponseCode();
-                if ((code == 401 || code == 403) && attempt == 0) continue;
+                if ((code == 401 || code == 403) && attempt == 0) {
+                    recordRejectedClient(videoId, stream.clientKey);
+                    YT_AUDIO_CACHE.remove(videoId);
+                    continue;
+                }
                 pipeUpstreamAudio(conn, code, stream, out, headOnly);
                 return;
             } catch (IOException err) {
@@ -2375,17 +2924,23 @@ public final class XiaoyuzhouRssServer {
 
     private static HttpURLConnection openUpstreamAudioConn(String url, String rangeHeader,
                                                            boolean headOnly, Proxy proxy,
-                                                           String userAgent) throws IOException {
+                                                           String userAgent,
+                                                           int connectTimeoutMs,
+                                                           int readTimeoutMs) throws IOException {
         HttpURLConnection conn = openYoutubeConnection(url, proxy);
         conn.setInstanceFollowRedirects(true);
         conn.setRequestMethod(headOnly ? "HEAD" : "GET");
-        conn.setConnectTimeout(12000);
-        conn.setReadTimeout(20000);
+        conn.setConnectTimeout(connectTimeoutMs);
+        conn.setReadTimeout(readTimeoutMs);
+        // googlevideo media requests: never attach YouTube cookies/auth; disable gzip so Range byte offsets stay exact
+        conn.setRequestProperty("Accept-Encoding", "identity");
+        conn.setRequestProperty("Origin", "https://www.youtube.com");
+        conn.setRequestProperty("Referer", "https://www.youtube.com/");
         conn.setRequestProperty("Connection", "close");
         conn.setRequestProperty("User-Agent",
             (userAgent != null && !userAgent.isEmpty())
                 ? userAgent
-                : "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)");
+                : PROFILE_VISIONOS.userAgent);
         if (rangeHeader != null && !rangeHeader.isEmpty()) {
             conn.setRequestProperty("Range", rangeHeader);
         }
