@@ -34,6 +34,7 @@ subprocess.check_call(["cp", "--reflink=auto", "-f", V10_IMG, V11_IMG])
 print("2. Preparing V11 build.prop files (1793547706 -> 1793547707 + Helio G99 tuning)...")
 V11_SYS_TUNING = """
 # --- Jelly Star V11 (MT6789 Helio G99 / 8GB / 480x854@60Hz / 2000mAh) Tuning ---
+persist.adb.notify=0
 ro.charger.enable_suspend=true
 dalvik.vm.boot-dex2oat-threads=8
 dalvik.vm.dex2oat-threads=6
